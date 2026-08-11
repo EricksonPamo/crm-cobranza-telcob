@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { User, roleMapBDtoApp } from '../types/user';
+import * as db from '../lib/db';
 
 interface AuthContextType {
   currentUser: User | null;
@@ -7,68 +8,76 @@ interface AuthContextType {
   logout: () => void;
   isAuthenticated: boolean;
   authError: string | null;
+  cargando: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function aUsuarioApp(dbUser: db.UsuarioSesion): User {
+  return {
+    id: dbUser.id,
+    nombre: dbUser.nombre_completo,
+    email: dbUser.email,
+    telefono: '',
+    rol: roleMapBDtoApp[dbUser.tipo_usuario] || 'cobrador',
+    estado: dbUser.estado === 'activo' ? 'activo' : 'inactivo',
+    fechaCreacion: new Date().toISOString(),
+  };
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [cargando, setCargando] = useState(true);
 
+  // La sesion vive en una cookie httpOnly del servidor; localStorage solo
+  // guarda el perfil para pintar la UI sin esperar. Al arrancar se revalida
+  // contra /api/me: si la cookie caduco o el usuario se desactivo, se limpia.
   useEffect(() => {
-    const savedUser = localStorage.getItem('currentUser');
-    if (savedUser) {
+    const guardado = localStorage.getItem('currentUser');
+    if (guardado) {
       try {
-        setCurrentUser(JSON.parse(savedUser));
+        setCurrentUser(JSON.parse(guardado));
       } catch {
         localStorage.removeItem('currentUser');
       }
     }
+
+    db.getSesionActual()
+      .then((dbUser) => {
+        const usuario = aUsuarioApp(dbUser);
+        setCurrentUser(usuario);
+        localStorage.setItem('currentUser', JSON.stringify(usuario));
+      })
+      .catch(() => {
+        setCurrentUser(null);
+        localStorage.removeItem('currentUser');
+      })
+      .finally(() => setCargando(false));
   }, []);
 
-  const login = useCallback(async (username: string, _password: string): Promise<boolean> => {
+  const login = useCallback(async (username: string, password: string): Promise<boolean> => {
     setAuthError(null);
     try {
-      const API_BASE = import.meta.env.VITE_API_URL || '/api';
-      const res = await fetch(`${API_BASE}/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username }),
-      });
-      if (!res.ok) {
-        throw new Error('Error al conectar con el servidor');
-      }
-
-      const dbUser = await res.json();
-
-      if (!dbUser) {
-        setAuthError('Usuario no encontrado. Verifique que el usuario exista y esté activo.');
-        return false;
-      }
-
-      const appRol = roleMapBDtoApp[dbUser.tipo_usuario] || 'cobrador';
-
-      const user: User = {
-        id: dbUser.id,
-        nombre: dbUser.nombre_completo,
-        email: dbUser.email,
-        telefono: '',
-        rol: appRol,
-        estado: dbUser.estado === 'activo' ? 'activo' : 'inactivo',
-        fechaCreacion: new Date().toISOString(),
-      };
-
-      setCurrentUser(user);
-      localStorage.setItem('currentUser', JSON.stringify(user));
+      const dbUser = await db.login(username, password);
+      const usuario = aUsuarioApp(dbUser);
+      setCurrentUser(usuario);
+      localStorage.setItem('currentUser', JSON.stringify(usuario));
       return true;
     } catch (error: any) {
       console.error('Error en login:', error);
-      setAuthError(error?.message || 'Error al conectar con el servidor. Intente nuevamente.');
+      setAuthError(
+        error instanceof db.ApiError && error.status === 401
+          ? 'Usuario o contraseña incorrectos.'
+          : error?.message || 'Error al conectar con el servidor. Intente nuevamente.'
+      );
       return false;
     }
   }, []);
 
   const logout = useCallback(() => {
+    // Invalida la cookie en el servidor; si falla, igual se limpia el cliente.
+    db.logout().catch(() => undefined);
     setCurrentUser(null);
     localStorage.removeItem('currentUser');
   }, []);
@@ -81,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logout,
         isAuthenticated: !!currentUser,
         authError,
+        cargando,
       }}
     >
       {children}

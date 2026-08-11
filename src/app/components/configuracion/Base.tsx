@@ -19,6 +19,7 @@ import { toast } from 'sonner';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Cargue } from '../../lib/db';
+import { esTipoCargue } from '../../lib/texto';
 
 interface FormData {
   nombre: string;
@@ -319,10 +320,15 @@ export function Base() {
                           No hay cargues registrados para esta base
                         </div>
                       ) : (() => {
-                        const filterByTab = (tipo: string) => carguesBase.filter(c => c.tipoCargueNombre?.toLowerCase() === tipo);
-                        const personaCargues = filterByTab('personas');
-                        const pagosCargues = filterByTab('pagos');
-                        const campanaCargues = filterByTab('campañas');
+                        // cargue_tipo.nombre guarda 'Persona', 'Pago' y 'Campana':
+                        // singular y sin tilde. Comparar contra 'personas',
+                        // 'pagos' y 'campañas' no casaba con nada y las tres
+                        // pestañas salian siempre vacias.
+                        const filterByTab = (tipo: string) =>
+                          carguesBase.filter(c => esTipoCargue(c.tipoCargueNombre, tipo));
+                        const personaCargues = filterByTab('persona');
+                        const pagosCargues = filterByTab('pago');
+                        const campanaCargues = filterByTab('campana');
                         const renderCargueTable = (items: Cargue[]) => {
                           const totalPages = Math.ceil(items.length / carguesPerPage) || 1;
                           const start = (carguesPage - 1) * carguesPerPage;
@@ -414,13 +420,14 @@ export function Base() {
                 <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Alias</TableHead>
                 <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Máximo Cuotas</TableHead>
                 <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Fecha Creación</TableHead>
+                <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Usuario Creación</TableHead>
                 <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Estado</TableHead>
                 <TableHead className="font-semibold text-right py-0.5 text-xs">Acciones</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {basesPaginadas.length === 0 ? (
-                <TableRow><TableCell colSpan={7} className="text-center py-8 text-gray-500">No hay bases configuradas</TableCell></TableRow>
+                <TableRow><TableCell colSpan={8} className="text-center py-8 text-gray-500">No hay bases configuradas</TableCell></TableRow>
               ) : basesPaginadas.map((b) => (
                 <TableRow key={b.idbase} className="border-b border-gray-300">
                   <TableCell className="text-sm border-r border-gray-300">{b.productonombre}</TableCell>
@@ -428,6 +435,7 @@ export function Base() {
                   <TableCell className="text-sm text-gray-600 border-r border-gray-300">{b.alias}</TableCell>
                   <TableCell className="text-center border-r border-gray-300">{b.maximocuotas}</TableCell>
                   <TableCell className="text-sm border-r border-gray-300">{new Date(b.fechacreacion).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })}</TableCell>
+                  <TableCell className="text-sm border-r border-gray-300">{b.usuarionombre || '-'}</TableCell>
                   <TableCell className="border-r border-gray-300">
                     <span className={`px-2 py-1 rounded-full text-xs font-medium ${b.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>{b.estado === 'activo' ? 'Activo' : 'Inactivo'}</span>
                   </TableCell>

@@ -314,13 +314,15 @@ export function Empresa() {
               <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">RUC</TableHead>
               <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Teléfono</TableHead>
               <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Email</TableHead>
+              <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Fecha Creación</TableHead>
+              <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Usuario Creación</TableHead>
               <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Estado</TableHead>
               <TableHead className="font-semibold text-right py-0.5 text-xs">Acciones</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {empresasPaginadas.length === 0 ? (
-              <TableRow><TableCell colSpan={7} className="text-center py-8 text-gray-500">No se encontraron empresas</TableCell></TableRow>
+              <TableRow><TableCell colSpan={9} className="text-center py-8 text-gray-500">No se encontraron empresas</TableCell></TableRow>
             ) : (
               empresasPaginadas.map((empresa) => (
                 <TableRow key={empresa.idempresa} className="border-b border-gray-300">
@@ -333,6 +335,12 @@ export function Empresa() {
                   <TableCell className="border-r border-gray-300 py-0.5 text-xs">{empresa.ruc}</TableCell>
                   <TableCell className="border-r border-gray-300 py-0.5 text-xs">{empresa.telefono}</TableCell>
                   <TableCell className="border-r border-gray-300 py-0.5 text-xs">{empresa.email}</TableCell>
+                  <TableCell className="border-r border-gray-300 py-0.5 text-xs">
+                    {empresa.fechacreacion
+                      ? new Date(empresa.fechacreacion).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })
+                      : '-'}
+                  </TableCell>
+                  <TableCell className="border-r border-gray-300 py-0.5 text-xs">{empresa.usuarionombre || '-'}</TableCell>
                   <TableCell className="border-r border-gray-300 py-0.5">
                     <span className={`px-2 py-1 rounded-full text-xs font-medium ${empresa.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
                       {empresa.estado === 'activo' ? 'Activo' : 'Inactivo'}

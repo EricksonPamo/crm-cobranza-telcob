@@ -80,11 +80,19 @@ export function Login() {
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? 'Ingresando...' : 'Iniciar Sesión'}
             </Button>
-            <div className="text-sm text-gray-600 bg-blue-50 p-3 rounded-md">
-              <p className="font-semibold mb-1">Usuarios de prueba:</p>
-              <p>Usuario: <strong>admin</strong> | Contraseña: cualquier valor</p>
-              <p className="text-xs mt-1 text-gray-500">Autenticación básica contra base de datos</p>
-            </div>
+            {import.meta.env.DEV && (
+              <div className="text-sm text-gray-600 bg-blue-50 p-3 rounded-md">
+                <p className="font-semibold mb-1">Usuarios de prueba:</p>
+                <p>
+                  Usuario: <strong>admin</strong>, <strong>supervisor</strong> o{' '}
+                  <strong>cobrador1</strong>
+                </p>
+                <p>Contraseña: <strong>telcob2026</strong></p>
+                <p className="text-xs mt-1 text-gray-500">
+                  Solo en desarrollo. Las credenciales salen de seeds/003_passwords_dev.sql
+                </p>
+              </div>
+            )}
           </form>
         </CardContent>
       </Card>

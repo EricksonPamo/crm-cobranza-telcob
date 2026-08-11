@@ -1,27 +1,51 @@
 import pg from 'pg';
-import dotenv from 'dotenv';
+import { config } from './config.js';
 
-dotenv.config();
-
-const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/telcob';
-
-const pool = new pg.Pool({ connectionString });
+// El pool por defecto de pg es max:10, insuficiente y a la vez peligroso:
+// /personas/batch lanzaba 8 queries en paralelo, asi que tres cargues
+// simultaneos lo agotaban y congelaban el resto del API.
+const pool = new pg.Pool({
+  connectionString: config.databaseUrl,
+  max: config.pool.max,
+  idleTimeoutMillis: config.pool.idleTimeoutMillis,
+  connectionTimeoutMillis: config.pool.connectionTimeoutMillis,
+  // Una consulta que se pasa de este tiempo se aborta en vez de retener una
+  // conexion indefinidamente.
+  statement_timeout: config.pool.statementTimeoutMillis,
+});
 
 pool.on('error', (err) => {
-  console.error('Unexpected error on idle client', err);
+  console.error('[db] error en cliente inactivo del pool:', err.message);
 });
 
 export async function query(text, params) {
-  const start = Date.now();
-  const res = await pool.query(text, params);
-  const duration = Date.now() - start;
-  console.log('executed query', { text: text.substring(0, 80), duration: `${duration}ms`, rows: res.rowCount });
-  return res;
+  return pool.query(text, params);
 }
 
-export async function getClient() {
+/** Devuelve solo las filas. Es el helper que usan casi todas las rutas. */
+export async function q(text, params) {
+  const res = await pool.query(text, params);
+  return res.rows;
+}
+
+/** Ejecuta fn dentro de una transaccion, con COMMIT/ROLLBACK garantizados. */
+export async function enTransaccion(fn) {
   const client = await pool.connect();
-  return client;
+  try {
+    await client.query('BEGIN');
+    const resultado = await fn(client);
+    await client.query('COMMIT');
+    return resultado;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Si el ROLLBACK falla (conexion caida) no debe enmascarar el error real.
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export default pool;

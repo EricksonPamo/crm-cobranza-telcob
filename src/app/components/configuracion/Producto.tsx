@@ -12,7 +12,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '../ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
-import { Plus, Pencil, Trash2, Package, Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Pencil, Trash2, Package, Search, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -43,6 +43,12 @@ export function Producto() {
   const [formData, setFormData] = useState<FormData>({ nombre: '', idempresa: '', estado: 'activo' });
   const [paginaActual, setPaginaActual] = useState(1);
   const registrosPorPagina = 20;
+
+  // Bases del producto que se esta editando, para la tabla del modal.
+  const [basesProducto, setBasesProducto] = useState<any[]>([]);
+  const [loadingBases, setLoadingBases] = useState(false);
+  const [basesPage, setBasesPage] = useState(1);
+  const basesPerPage = 10;
 
   useEffect(() => { loadData(); }, []);
 
@@ -81,10 +87,22 @@ export function Producto() {
     }
   };
 
-  const handleEdit = (producto: any) => {
+  const handleEdit = async (producto: any) => {
     setEditingId(producto.idproducto);
     setFormData({ nombre: producto.nombre || '', idempresa: producto.idempresa || '', estado: producto.estado || 'activo' });
+    setBasesPage(1);
     setIsDialogOpen(true);
+
+    // 'todos' para que la columna Estado muestre tambien las bases inactivas.
+    try {
+      setLoadingBases(true);
+      setBasesProducto(await db.getBasesByProducto(producto.idproducto, 'todos'));
+    } catch (error) {
+      console.error('Error cargando bases del producto:', error);
+      setBasesProducto([]);
+    } finally {
+      setLoadingBases(false);
+    }
   };
 
   const handleDelete = async (idproducto: string) => {
@@ -105,6 +123,8 @@ export function Producto() {
     setFormData({ nombre: '', idempresa: '', estado: 'activo' });
     setEditingId(null);
     setIsDialogOpen(false);
+    setBasesProducto([]);
+    setBasesPage(1);
   };
 
   const handleBuscar = () => { setCriteriosAplicados({ fechaDesde, fechaHasta }); };
@@ -212,6 +232,75 @@ export function Producto() {
                     <Button type="submit" className="!h-7 bg-black hover:bg-gray-800 text-white px-8 text-xs">{editingId ? 'Actualizar' : 'Crear Producto'}</Button>
                     <Button type="button" variant="outline" onClick={resetForm} className="!h-7 px-8 text-xs border-slate-200">Cancelar</Button>
                   </div>
+
+                  {editingId && (
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-medium text-slate-600">Bases del Producto</Label>
+                      {loadingBases ? (
+                        <div className="flex items-center justify-center py-4">
+                          <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                          <span className="text-xs text-slate-500">Cargando bases...</span>
+                        </div>
+                      ) : basesProducto.length === 0 ? (
+                        <div className="text-xs text-slate-400 py-3 text-center border rounded-md">
+                          No hay bases registradas para este producto
+                        </div>
+                      ) : (() => {
+                        const totalPages = Math.ceil(basesProducto.length / basesPerPage) || 1;
+                        const start = (basesPage - 1) * basesPerPage;
+                        const paginadas = basesProducto.slice(start, start + basesPerPage);
+                        return (
+                          <>
+                            <div className="border rounded-md overflow-hidden">
+                              <Table>
+                                <TableHeader>
+                                  <TableRow className="bg-gray-200">
+                                    <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Producto</TableHead>
+                                    <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Base</TableHead>
+                                    <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Fecha Creación</TableHead>
+                                    <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Usuario Creación</TableHead>
+                                    <TableHead className="font-semibold py-0.5 text-xs text-center">Estado</TableHead>
+                                  </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                  {paginadas.map((b) => (
+                                    <TableRow key={b.idbase} className="border-b border-gray-200">
+                                      <TableCell className="text-xs border-r border-gray-300 py-1">{b.productonombre}</TableCell>
+                                      <TableCell className="text-xs border-r border-gray-300 py-1">{b.nombre}</TableCell>
+                                      <TableCell className="text-xs border-r border-gray-300 py-1">
+                                        {b.fechacreacion
+                                          ? new Date(b.fechacreacion).toLocaleString('es-ES', {
+                                              day: '2-digit', month: '2-digit', year: 'numeric',
+                                              hour: '2-digit', minute: '2-digit',
+                                            })
+                                          : '-'}
+                                      </TableCell>
+                                      <TableCell className="text-xs border-r border-gray-300 py-1">{b.usuarionombre || '-'}</TableCell>
+                                      <TableCell className="py-1 text-center">
+                                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${b.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
+                                          {b.estado === 'activo' ? 'Activo' : 'Inactivo'}
+                                        </span>
+                                      </TableCell>
+                                    </TableRow>
+                                  ))}
+                                </TableBody>
+                              </Table>
+                            </div>
+                            <div className="flex items-center justify-between mt-1">
+                              <p className="text-xs text-gray-600">
+                                {start + 1} a {Math.min(start + basesPerPage, basesProducto.length)} de {basesProducto.length} registros
+                              </p>
+                              <div className="flex items-center gap-2">
+                                <Button type="button" variant="outline" size="sm" className="h-6 text-xs px-2" onClick={() => setBasesPage(p => p - 1)} disabled={basesPage === 1}><ChevronLeft className="w-3 h-3" /></Button>
+                                <span className="text-xs">Página {basesPage} de {totalPages}</span>
+                                <Button type="button" variant="outline" size="sm" className="h-6 text-xs px-2" onClick={() => setBasesPage(p => p + 1)} disabled={basesPage === totalPages}><ChevronRight className="w-3 h-3" /></Button>
+                              </div>
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
                 </form>
               </DialogContent>
             </Dialog>
@@ -224,18 +313,20 @@ export function Producto() {
               <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Nombre</TableHead>
               <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Empresa</TableHead>
               <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Fecha Creación</TableHead>
+              <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Usuario Creación</TableHead>
               <TableHead className="font-semibold border-r border-gray-300 py-0.5 text-xs">Estado</TableHead>
               <TableHead className="font-semibold text-right py-0.5 text-xs">Acciones</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {productosPaginados.length === 0 ? (
-              <TableRow><TableCell colSpan={5} className="text-center py-8 text-gray-500">No hay productos configurados</TableCell></TableRow>
+              <TableRow><TableCell colSpan={6} className="text-center py-8 text-gray-500">No hay productos configurados</TableCell></TableRow>
             ) : productosPaginados.map((p) => (
               <TableRow key={p.idproducto} className="border-b border-gray-300">
                 <TableCell className="font-medium border-r border-gray-300 py-0.5 text-xs">{p.nombre}</TableCell>
                 <TableCell className="border-r border-gray-300 py-0.5 text-xs">{p.empresanombre}</TableCell>
                 <TableCell className="text-xs border-r border-gray-300 py-0.5">{new Date(p.fechacreacion).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })}</TableCell>
+                <TableCell className="text-xs border-r border-gray-300 py-0.5">{p.usuarionombre || '-'}</TableCell>
                 <TableCell className="border-r border-gray-300 py-0.5">
                   <span className={`px-2 py-1 rounded-full text-xs font-medium ${p.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>{p.estado === 'activo' ? 'Activo' : 'Inactivo'}</span>
                 </TableCell>

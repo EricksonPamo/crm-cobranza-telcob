@@ -18,6 +18,7 @@ import { Checkbox } from '../ui/checkbox';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { ProductoHomologacion, TablaColumna, FichaTipoDato, FichaSegmento } from '../../lib/db';
+import { esTipoCargue } from '../../lib/texto';
 
 interface TablaColumnaRow extends TablaColumna {
   obligatorio: boolean;
@@ -284,15 +285,19 @@ export function Plantilla() {
   };
 
   // Filtrado
+  //
+  // La comparacion va por raiz normalizada y no por igualdad exacta: en la base
+  // los tipos se llaman 'Persona', 'Pago' y 'Campana' (singular, sin tilde), asi
+  // que comparar contra 'personas' o 'campañas' no casaba nunca y las columnas
+  // de Ficha y de Visible/Orden no aparecian jamas.
   const isPersona = useCallback((idtipocargue: string) => {
     const ct = cargueTipos.find((c: any) => c.idtipocargue === idtipocargue);
-    return ct?.nombre?.toLowerCase() === 'personas';
+    return esTipoCargue(ct?.nombre, 'persona');
   }, [cargueTipos]);
 
   const showVisibleOrden = useCallback((idtipocargue: string) => {
     const ct = cargueTipos.find((c: any) => c.idtipocargue === idtipocargue);
-    const nombre = ct?.nombre?.toLowerCase() || '';
-    return nombre === 'personas' || nombre === 'campañas';
+    return esTipoCargue(ct?.nombre, 'persona') || esTipoCargue(ct?.nombre, 'campana');
   }, [cargueTipos]);
 
   const filteredHomologaciones = useMemo(() => {
