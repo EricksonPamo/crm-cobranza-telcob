@@ -63,7 +63,8 @@ export const modulesPermissions: ModulePermission[] = [
     descripcion: 'Reportes y estadísticas',
     icono: 'FileText',
     ruta: '/reportes',
-    rolesPermitidos: ['admin', 'supervisor', 'analista', 'contador'],
+    // Todos los perfiles: cada usuario ve solo los reportes que tiene asignados.
+    rolesPermitidos: ['admin', 'supervisor', 'cobrador', 'analista', 'contador'],
   },
   {
     id: 'contabilidad',

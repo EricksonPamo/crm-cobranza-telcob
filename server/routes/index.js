@@ -19,6 +19,7 @@ import operacion from './operacion.js';
 import segmentos from './segmentos.js';
 import tareas from './tareas.js';
 import indicadores from './indicadores.js';
+import reportes from './reportes.js';
 
 const router = Router();
 
@@ -53,5 +54,6 @@ router.use('/', operacion);
 router.use('/', segmentos);
 router.use('/', tareas);
 router.use('/', indicadores);
+router.use('/', reportes);
 
 export default router;

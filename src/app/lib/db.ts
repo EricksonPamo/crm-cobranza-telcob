@@ -2248,3 +2248,152 @@ export async function agregarIdentificacionesTarea(idtarea: string, identificaci
 export async function quitarIdentificacionTarea(idtarea: string, identificacion: string) {
   return apiDelete<{ success: boolean }>(`/tareas/${idtarea}/identificaciones/${encodeURIComponent(identificacion)}`);
 }
+
+// =====================================================
+// REPORTES PERSONALIZADOS
+// =====================================================
+
+export type TipoParametroReporte =
+  | 'texto' | 'identificacion' | 'numero' | 'fecha' | 'rango_fecha' | 'producto' | 'usuario' | 'lista';
+
+export interface OpcionReporte {
+  valor: string;
+  etiqueta: string;
+}
+
+export interface ParametroReporte {
+  nombre: string;
+  etiqueta: string;
+  tipo: TipoParametroReporte;
+  obligatorio: boolean;
+  opciones: OpcionReporte[] | null;
+  valor_defecto: string | null;
+  orden?: number;
+}
+
+export interface ReporteResumen {
+  idreporte: string;
+  nombre: string;
+  descripcion: string | null;
+  tipo_origen: 'consulta' | 'funcion';
+  version: number;
+  limite_filas: number;
+  predeterminado: boolean;
+  solo_admin: boolean;
+  estado: 'activo' | 'inactivo';
+  fechacreacion: string;
+  fechamodificacion: string | null;
+  creado_por: string | null;
+  usuarios: number;
+  ultima_ejecucion: string | null;
+}
+
+export interface ReporteDetalle {
+  idreporte: string;
+  nombre: string;
+  descripcion: string | null;
+  tipo_origen: 'consulta' | 'funcion';
+  version: number;
+  limite_filas: number;
+  predeterminado: boolean;
+  solo_admin: boolean;
+  estado: 'activo' | 'inactivo';
+  parametros: ParametroReporte[];
+  opciones: { productos?: OpcionReporte[]; usuarios?: OpcionReporte[] };
+  /** Solo para administradores. */
+  sentencia?: string;
+  motivo?: string;
+  usuarios?: string[];
+}
+
+export interface VersionReporte {
+  version: number;
+  tipo_origen: 'consulta' | 'funcion';
+  sentencia: string;
+  parametros: ParametroReporte[];
+  motivo: string;
+  fechacreacion: string;
+  usuario: string;
+}
+
+export interface ResultadoReporte {
+  columnas: string[];
+  filas: (string | null)[][];
+  truncado: boolean;
+  duracion_ms: number;
+  limite: number;
+}
+
+export type ValorParametro = string | { desde?: string; hasta?: string };
+export type ValoresReporte = Record<string, ValorParametro>;
+
+export interface DefinicionReporte {
+  nombre: string;
+  descripcion: string;
+  tipo_origen: 'consulta' | 'funcion';
+  sentencia: string;
+  limite_filas: number;
+  parametros: ParametroReporte[];
+  usuarios: string[];
+  motivo?: string;
+  motivo_cambio?: string;
+}
+
+export async function getReportes() {
+  return apiFetch<ReporteResumen[]>('/reportes');
+}
+
+export async function getReporte(id: string) {
+  return apiFetch<ReporteDetalle>(`/reportes/${id}`);
+}
+
+export async function getVersionesReporte(id: string) {
+  return apiFetch<VersionReporte[]>(`/reportes/${id}/versiones`);
+}
+
+export async function createReporte(data: DefinicionReporte) {
+  return apiPost<{ idreporte: string }>('/reportes', data);
+}
+
+export async function updateReporte(id: string, data: DefinicionReporte) {
+  return apiPut<{ success: boolean; version: number; nuevaVersion: boolean }>(`/reportes/${id}`, data);
+}
+
+export async function setEstadoReporte(id: string, estado: 'activo' | 'inactivo') {
+  return apiPut<{ success: boolean }>(`/reportes/${id}/estado`, { estado });
+}
+
+export async function probarReporte(data: Omit<DefinicionReporte, 'usuarios'> & { idreporte?: string; valores: ValoresReporte }) {
+  return apiPost<ResultadoReporte>('/reportes/probar', data);
+}
+
+export async function vistaPreviaReporte(id: string, valores: ValoresReporte) {
+  return apiPost<ResultadoReporte>(`/reportes/${id}/vista-previa`, { valores });
+}
+
+/** Genera el CSV en el servidor y lo descarga. Devuelve cuantas filas trajo. */
+export async function exportarReporte(id: string, valores: ValoresReporte) {
+  const res = await fetch(`${API_BASE}/reportes/${id}/exportar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ valores }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new ApiError(res.status, err.error || `API error: ${res.status}`, err.detalle);
+  }
+  const blob = await res.blob();
+  const archivo = res.headers.get('X-Reporte-Archivo') || 'reporte.csv';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = archivo;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return {
+    archivo,
+    registros: Number(res.headers.get('X-Reporte-Registros') ?? 0),
+    truncado: res.headers.get('X-Reporte-Truncado') === '1',
+  };
+}

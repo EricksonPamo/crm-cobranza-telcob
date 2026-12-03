@@ -204,6 +204,7 @@ npm run seed             # catálogos iniciales (idempotente)
 | `023_segmentos_tareas` | Segmentación de cartera y usuarios, tareas |
 | `024_retiro_valor_texto` | `retiro.valor` como texto |
 | `025_usuario_telefono` | `perfiles_usuario.telefono` |
+| `026_reportes` | Reportes personalizados, versiones, auditoría de uso y rol `crm_reportes` ([reportes.md](reportes.md)) |
 
 Nunca edites una migración ya aplicada: el runner compara checksums y aborta.
 

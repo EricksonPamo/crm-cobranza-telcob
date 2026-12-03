@@ -11,7 +11,8 @@ import { FichaGestion } from './components/cobranza/FichaGestion';
 import { Indicadores } from './components/indicadores/Indicadores';
 import { Resultados } from './components/indicadores/Resultados';
 import { Tareas } from './components/tareas/Tareas';
-import { UserCircle, DollarSign, FileText, Calculator } from 'lucide-react';
+import { Reportes } from './components/reportes/Reportes';
+import { UserCircle, DollarSign, Calculator } from 'lucide-react';
 import React from 'react';
 
 // Componente para proteger rutas
@@ -72,13 +73,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'reportes',
-        element: (
-          <ModulePlaceholder
-            title="Reportes"
-            description="Reportes y estadísticas"
-            icon={FileText}
-          />
-        ),
+        element: <Reportes />,
       },
       {
         path: 'contabilidad',

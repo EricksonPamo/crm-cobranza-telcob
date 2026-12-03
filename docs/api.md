@@ -178,6 +178,26 @@ en que se negociaron.
 Las identificaciones de una carga de segmentación o de una tarea se validan contra
 la base: las que no están se informan y no se cargan.
 
+### Reportes personalizados
+
+```
+GET    /api/reportes                      admin: todos; resto: los asignados y activos
+GET    /api/reportes/:id                  definición y opciones de sus listas
+                                          (sentencia, motivo y usuarios solo para admin)
+GET    /api/reportes/:id/versiones        (admin)
+POST   /api/reportes                      (admin) { nombre, descripcion, motivo, tipo_origen,
+                                          sentencia, limite_filas, parametros[], usuarios[] }
+PUT    /api/reportes/:id                  (admin) + motivo_cambio si cambia la definición
+PUT    /api/reportes/:id/estado           (admin) { estado }
+POST   /api/reportes/probar               (admin) definición + valores: primeras 20 filas
+POST   /api/reportes/:id/vista-previa     { valores }  primeras 100 filas
+POST   /api/reportes/:id/exportar         { valores }  text/csv (; y BOM), cabeceras
+                                          X-Reporte-Registros, X-Reporte-Truncado
+```
+
+Las consultas corren con el rol de solo lectura `crm_reportes` y cada ejecución
+queda en `reporte_ejecucion`. Ver [reportes.md](reportes.md).
+
 ## Errores
 
 ```json
