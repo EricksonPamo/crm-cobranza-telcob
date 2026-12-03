@@ -6,6 +6,7 @@ import { requireAuth } from '../middleware/auth.js';
 import auth from './auth.js';
 import usuarios from './usuarios.js';
 import configuracion from './configuracion.js';
+import productoConfig from './producto-config.js';
 import catalogos from './catalogos.js';
 import plantilla from './plantilla.js';
 import cargues from './cargues.js';
@@ -36,6 +37,7 @@ router.use(requireAuth);
 
 router.use('/usuarios', usuarios);
 router.use('/', configuracion);
+router.use('/', productoConfig);
 router.use('/', catalogos);
 router.use('/', plantilla);
 router.use('/', cargues);

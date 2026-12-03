@@ -3,6 +3,7 @@ import { q, enTransaccion } from '../db.js';
 import { asyncHandler, badRequest, noEncontrado } from '../lib/http.js';
 import { Filtros, comoArreglo, construirCursor, leerPaginacion } from '../lib/sql.js';
 import { lectura, operacion } from '../middleware/auth.js';
+import { fotoCuenta, validarTelefono } from '../lib/gestion.js';
 
 const router = Router();
 
@@ -12,7 +13,7 @@ const SELECT_GESTION = `
          g.idtipificacion, g.idtipotipificacion, g.codtipotipificacion,
          g.idcanalcomunicacion, g.peso,
          g.telefono, g.origen_contacto, g.observacion, g.destacado,
-         g.idvinculo, g.idrazonnopago, g.idacuerdo, g.idusuario,
+         g.idvinculo, g.idrazonnopago, g.idacuerdo, g.idusuario, g.tipo_registro,
          cg.nombrecompleto,
          p.nombre  AS producto,
          t.resultado AS tipificacion,
@@ -145,26 +146,58 @@ router.post(
     if (!d.idcuenta || !d.idtipificacion) {
       throw badRequest('idcuenta e idtipificacion son obligatorios');
     }
+    const telefono = validarTelefono(d.telefono);
+    const observacion = String(d.observacion ?? '').trim();
+    if (!observacion) throw badRequest('El comentario de la gestion es obligatorio');
 
     const gestion = await enTransaccion(async (client) => {
       const contexto = await client.query(
-        `SELECT cg.idcuenta, cg.idproducto, cg.identificacion, cg.cuenta,
+        `SELECT cg.idcuenta, cg.idproducto, cg.identificacion, cg.cuenta, cg.nombrecompleto,
                 t.idtipificacion, t.idcanalcomunicacion, t.idtipotipificacion,
-                t.peso, t.destacado, t.tienerazonnopago,
-                tt.codtipotipificacion
+                t.peso, t.destacado, t.tienerazonnopago, t.mostrarvinculo, t.idproducto AS tip_producto,
+                tt.codtipotipificacion,
+                EXISTS (SELECT 1 FROM tipificacion_razonnopago tr
+                        WHERE tr.idtipificacion = t.idtipificacion AND tr.idrazonnopago = $3
+                          AND tr.estado = 'activo') AS razon_valida,
+                EXISTS (SELECT 1 FROM tipificacion_vinculo tv
+                        WHERE tv.idtipificacion = t.idtipificacion AND tv.idvinculo = $4
+                          AND tv.estado = 'activo') AS vinculo_valido,
+                EXISTS (SELECT 1 FROM tipificacion_vinculo tv
+                        WHERE tv.idtipificacion = t.idtipificacion AND tv.estado = 'activo') AS tiene_vinculos
          FROM cuenta_gestion cg
          CROSS JOIN tipificacion t
          JOIN tipificacion_tipo tt ON tt.idtipotipificacion = t.idtipotipificacion
          WHERE cg.idcuenta = $1 AND t.idtipificacion = $2
            AND cg.estado = 'activo' AND t.estado = 'activo'`,
-        [d.idcuenta, d.idtipificacion]
+        [d.idcuenta, d.idtipificacion, d.idrazonnopago ?? null, d.idvinculo ?? null]
       );
 
       const ctx = contexto.rows[0];
       if (!ctx) throw noEncontrado('La cuenta o la tipificacion no existen o estan inactivas');
+      if (ctx.tip_producto && ctx.tip_producto !== ctx.idproducto) {
+        throw badRequest('La tipificacion no pertenece al producto de la cuenta');
+      }
+
+      // Razon de no pago: obligatoria cuando la tipificacion la maneja, y
+      // debe ser una de las configuradas para ella.
       if (ctx.tienerazonnopago && !d.idrazonnopago) {
         throw badRequest('Esta tipificacion exige una razon de no pago');
       }
+      if (d.idrazonnopago && !ctx.razon_valida) {
+        throw badRequest('La razon de no pago no corresponde a esta tipificacion');
+      }
+
+      // Relacionado: obligatorio en contacto indirecto si la tipificacion
+      // muestra la lista de relacionados.
+      const exigeVinculo = ctx.codtipotipificacion === 'CI' && (ctx.mostrarvinculo || ctx.tiene_vinculos);
+      if (exigeVinculo && !d.idvinculo) {
+        throw badRequest('Esta tipificacion exige indicar el relacionado');
+      }
+      if (d.idvinculo && !ctx.vinculo_valido) {
+        throw badRequest('El relacionado no corresponde a esta tipificacion');
+      }
+
+      const foto = await fotoCuenta(client, ctx.idcuenta);
 
       const creada = await client.query(
         `INSERT INTO gestion (
@@ -172,20 +205,50 @@ router.post(
            idtipificacion, idtipotipificacion, codtipotipificacion,
            idcanalcomunicacion, peso, idtelefono, telefono, origen_contacto,
            idvinculo, idrazonnopago, observacion, destacado,
-           idllamada, idagenda, idusuario)
-         VALUES (COALESCE($1, NOW()), $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                 $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+           idllamada, idagenda, idusuario, snapshot)
+         VALUES (NOW(), $1, $2, $3, $4, $5, $6, $7, $8, $9,
+                 $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
          RETURNING *`,
         [
-          d.fechagestion ?? null, ctx.idcuenta, ctx.idproducto, ctx.identificacion, ctx.cuenta,
+          ctx.idcuenta, ctx.idproducto, ctx.identificacion, ctx.cuenta,
           ctx.idtipificacion, ctx.idtipotipificacion, ctx.codtipotipificacion,
           ctx.idcanalcomunicacion, ctx.peso,
-          d.idtelefono ?? null, d.telefono ?? null, d.origen_contacto ?? null,
-          d.idvinculo ?? null, d.idrazonnopago ?? null, d.observacion ?? null,
+          d.idtelefono ?? null, telefono, d.origen_contacto ?? null,
+          d.idvinculo ?? null, d.idrazonnopago ?? null, observacion,
           ctx.destacado === 'si', d.idllamada ?? null, d.idagenda ?? null,
-          req.usuario.id,
+          req.usuario.id, foto,
         ]
       );
+      const nueva = creada.rows[0];
+
+      // La gestion puede cerrar un agendamiento pendiente...
+      if (d.idagenda) {
+        await client.query(
+          `UPDATE agenda SET estadoagenda = 'completado', fechamodificacion = NOW()
+           WHERE idagenda = $1 AND idcuenta = $2 AND estadoagenda = 'pendiente'`,
+          [d.idagenda, ctx.idcuenta]
+        );
+      }
+
+      // ...y programar el siguiente, en la misma transaccion.
+      let agenda = null;
+      if (d.agenda) {
+        const a = d.agenda;
+        if (!a.fechaagenda || !a.horaagenda || !a.motivo) {
+          throw badRequest('El agendamiento necesita fecha, hora y motivo');
+        }
+        if (new Date(`${a.fechaagenda}T${a.horaagenda}`) < new Date()) {
+          throw badRequest('El agendamiento debe ser en una fecha y hora futuras');
+        }
+        const ag = await client.query(
+          `INSERT INTO agenda (idcuenta, identificacion, nombrecompleto, idusuario,
+                               fechaagenda, horaagenda, motivo, observacion, idgestionorigen)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+          [ctx.idcuenta, ctx.identificacion, ctx.nombrecompleto, req.usuario.id,
+           a.fechaagenda, a.horaagenda, a.motivo, a.observacion ?? null, nueva.idgestion]
+        );
+        agenda = ag.rows[0];
+      }
 
       // Gestionar una cuenta la saca de la cola.
       await client.query(
@@ -195,10 +258,43 @@ router.post(
         [ctx.idcuenta]
       );
 
-      return creada.rows[0];
+      return { ...nueva, agenda };
     });
 
     res.status(201).json(gestion);
+  })
+);
+
+/**
+ * GET /api/gestiones/detalle/:idgestion
+ *
+ * Detalle con trazabilidad: ademas de la gestion, la foto de los datos de
+ * la cuenta tal como estaban al gestionar (snapshot) y los datos de hoy,
+ * para comparar lo negociado con lo que trae el ultimo cargue.
+ */
+router.get(
+  '/gestiones/detalle/:idgestion',
+  lectura,
+  asyncHandler(async (req, res) => {
+    const filas = await q(
+      `${SELECT_GESTION.replace('SELECT g.idgestion,', 'SELECT g.snapshot, g.idgestion,')}
+       WHERE g.idgestion = $1`,
+      [req.params.idgestion]
+    );
+    const gestion = filas[0];
+    if (!gestion) throw noEncontrado('Gestion no encontrada');
+    if (req.usuario.rol === 'Cobrador' && gestion.idusuario !== req.usuario.id) {
+      throw noEncontrado('Gestion no encontrada');
+    }
+
+    const actual = await q(
+      `SELECT cuenta, moneda, deudatotal, interes, cancelaciondeuda, diasmora, fechacastigo,
+              fecha_ultimo_pago, monto_ultimo_pago
+       FROM cuenta_gestion WHERE idcuenta = $1`,
+      [gestion.idcuenta]
+    );
+
+    res.json({ gestion, actual: actual[0] ?? null });
   })
 );
 

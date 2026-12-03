@@ -169,6 +169,13 @@ router.post(
 // =====================================================
 // RETIROS
 // =====================================================
+
+/** Cuenta, telefono o correo a retirar: texto no vacio de hasta 200 caracteres. */
+function valorRetiro(valor) {
+  const v = String(valor ?? '').trim();
+  return v && v.length <= 200 ? v : null;
+}
+
 router.post(
   '/retiros/preview',
   administracion,
@@ -178,10 +185,7 @@ router.post(
       throw badRequest('idretirotipo y retiros son requeridos');
     }
 
-    const validos = retiros.filter((r) => {
-      const valor = Number.parseFloat(r.valor);
-      return Number.isFinite(valor) && valor > 0;
-    }).length;
+    const validos = retiros.filter((r) => valorRetiro(r.valor) !== null).length;
 
     res.json({
       totalFilas: retiros.length,
@@ -202,8 +206,8 @@ router.post(
 
     const idusuario = req.usuario.id;
     const validos = retiros
-      .map((r) => ({ valor: Number.parseFloat(r.valor), motivo: r.motivo ? String(r.motivo).trim() : null }))
-      .filter((r) => Number.isFinite(r.valor) && r.valor > 0)
+      .map((r) => ({ valor: valorRetiro(r.valor), motivo: r.motivo ? String(r.motivo).trim() : null }))
+      .filter((r) => r.valor !== null)
       .map((r) => ({ ...r, idretirotipo, idcargue, idusuario, idusuariomod: idusuario, estado: 'activo' }));
 
     const insertados = await enTransaccion(async (client) => {
@@ -212,7 +216,7 @@ router.post(
         const { query, params } = buildUnnestInsert(lote, 'retiro', [
           { nombre: 'idretirotipo', tipo: 'uuid' },
           { nombre: 'idcargue', tipo: 'bigint' },
-          { nombre: 'valor', tipo: 'numeric' },
+          { nombre: 'valor', tipo: 'varchar' },
           { nombre: 'motivo', tipo: 'text' },
           { nombre: 'idusuario', tipo: 'uuid' },
           { nombre: 'idusuariomod', tipo: 'uuid' },

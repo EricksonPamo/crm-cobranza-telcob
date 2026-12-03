@@ -19,26 +19,36 @@ const SELECT_TIPIFICACION = `
 router.get(
   '/tipificacion',
   lectura,
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    // ?idproducto acota a las tipificaciones de ese producto mas las globales.
+    const { idproducto } = req.query;
     res.json(
       await q(
         `${SELECT_TIPIFICACION}
          WHERE t.estado = 'activo'
-         ORDER BY tt.nombre, cc.nombre, t.peso, t.accion`
+           AND ($1::uuid IS NULL OR t.idproducto IS NULL OR t.idproducto = $1)
+         ORDER BY tt.nombre, cc.nombre, t.peso, t.accion`,
+        [idproducto || null]
       )
     );
   })
 );
 
+/**
+ * Tipificaciones utilizables en un producto: las propias del producto y las
+ * globales (idproducto NULL), siempre que su tipo este habilitado en el
+ * producto. mostrarficha indica si el tipo se ofrece en la Ficha de Gestion.
+ */
 router.get(
   '/tipificacion/producto/:idproducto',
   lectura,
   asyncHandler(async (req, res) => {
     res.json(
       await q(
-        `${SELECT_TIPIFICACION}
+        `${SELECT_TIPIFICACION.replace('SELECT t.*,', 'SELECT t.*, pt.mostrarficha AS tipo_mostrarficha,')}
          JOIN producto_tipificacion pt ON pt.idtipificacion = tt.idtipotipificacion
          WHERE pt.idproducto = $1 AND pt.estado = 'activo' AND t.estado = 'activo'
+           AND (t.idproducto IS NULL OR t.idproducto = $1)
          ORDER BY tt.nombre, cc.nombre, t.peso, t.accion`,
         [req.params.idproducto]
       )
@@ -62,8 +72,9 @@ router.post(
            (idcanalcomunicacion, idtipotipificacion, codaccion, accion,
             codresultado, resultado, resultado1, resultado2, resultado3,
             resultado4, resultado5, destacado, mostrarweb, peso,
-            disponeregla, tienerazonnopago, idusuario, idusuariomod, estado)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18)
+            disponeregla, tienerazonnopago, idusuario, idusuariomod, estado,
+            idproducto, mostrarvinculo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$19,$20)
          RETURNING *`,
         [
           d.idcanalcomunicacion, d.idtipotipificacion, d.codaccion || null, d.accion || null,
@@ -73,6 +84,8 @@ router.post(
           d.destacado || 'no', d.mostrarweb || 'si', d.peso || 0,
           d.disponeregla || 'no', d.tienerazonnopago || false,
           idusuario, d.estado || 'activo',
+          d.idproducto || null,
+          d.mostrarvinculo ?? (Array.isArray(d.vinculos) && d.vinculos.length > 0),
         ]
       );
       const fila = creada.rows[0];
@@ -133,6 +146,7 @@ router.put(
            disponeregla = COALESCE($15, disponeregla),
            tienerazonnopago = COALESCE($16, tienerazonnopago),
            estado = COALESCE($17, estado),
+           mostrarvinculo = COALESCE($20, mostrarvinculo),
            fechamodificacion = NOW(),
            idusuariomod = $18
          WHERE idtipificacion = $19 RETURNING *`,
@@ -141,6 +155,7 @@ router.put(
           d.codresultado, d.resultado, d.resultado1, d.resultado2, d.resultado3,
           d.resultado4, d.resultado5, d.destacado, d.mostrarweb, d.peso,
           d.disponeregla, d.tienerazonnopago, d.estado, idusuario, req.params.id,
+          d.mostrarvinculo ?? null,
         ]
       );
       if (!filas.rows[0]) throw noEncontrado('Tipificacion no encontrada');
@@ -288,9 +303,11 @@ router.put(
          idtipificacion, maxcuotas,
          montomin_activo, montomin_comparador, montomin_campo, montomin_porcentaje,
          montomax_activo, montomax_comparador, montomax_campo, montomax_porcentaje,
-         idusuario)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         idusuario, permite_adjunto, adjunto_obligatorio)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        ON CONFLICT (idtipificacion) DO UPDATE SET
+         permite_adjunto = EXCLUDED.permite_adjunto,
+         adjunto_obligatorio = EXCLUDED.adjunto_obligatorio,
          maxcuotas = EXCLUDED.maxcuotas,
          montomin_activo = EXCLUDED.montomin_activo,
          montomin_comparador = EXCLUDED.montomin_comparador,
@@ -310,6 +327,9 @@ router.put(
         d.montomax_activo ?? false, d.montomax_comparador ?? null,
         d.montomax_campo ?? null, d.montomax_porcentaje ?? null,
         req.usuario.id,
+        d.permite_adjunto ?? true,
+        // Un adjunto obligatorio solo tiene sentido si se permite adjuntar.
+        (d.permite_adjunto ?? true) && (d.adjunto_obligatorio ?? false),
       ]
     );
     res.json(filas[0]);
@@ -344,15 +364,19 @@ router.post(
     }
     const filas = await q(
       `INSERT INTO acuerdo_ciclo
-         (idtipificacion, estadoactual, estadosiguiente, tipousuario, idusuario, estado)
-       VALUES ($1, $2, $3, $4, $5, $6)
+         (idtipificacion, estadoactual, estadosiguiente, tipousuario, idusuario, estado,
+          requiere_adjunto, convierte_acuerdo)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (idtipificacion, estadoactual, estadosiguiente, tipousuario)
        DO UPDATE SET estado = EXCLUDED.estado, fechamodificacion = NOW(),
-                     idusuariomod = EXCLUDED.idusuario
+                     idusuariomod = EXCLUDED.idusuario,
+                     requiere_adjunto = EXCLUDED.requiere_adjunto,
+                     convierte_acuerdo = EXCLUDED.convierte_acuerdo
        RETURNING *`,
       [
         d.idtipificacion, d.estadoactual, d.estadosiguiente, d.tipousuario,
         req.usuario.id, d.estado || 'activo',
+        d.requiere_adjunto ?? false, d.convierte_acuerdo ?? false,
       ]
     );
     res.json(filas[0]);
@@ -391,6 +415,7 @@ const TIPIFICACION_COLUMNAS = [
   { nombre: 'tienerazonnopago', tipo: 'boolean' },
   { nombre: 'idusuario', tipo: 'uuid' },
   { nombre: 'idusuariomod', tipo: 'uuid' },
+  { nombre: 'idproducto', tipo: 'uuid' },
   { nombre: 'estado', tipo: 'varchar' },
 ];
 
@@ -423,7 +448,8 @@ router.post(
        FROM tipificacion t
        JOIN canal_comunicacion cc ON t.idcanalcomunicacion = cc.idcanalcomunicacion
        JOIN tipificacion_tipo tt ON t.idtipotipificacion = tt.idtipotipificacion
-       WHERE t.estado = 'activo'`
+       WHERE t.estado = 'activo' AND (t.idproducto IS NULL OR t.idproducto = $1)`,
+      [idproducto]
     );
     const clavesExistentes = new Set(
       existentes.map((r) => `${r.canal}|${r.tipo}|${r.resultado}`)
@@ -519,6 +545,7 @@ router.post(
       tienerazonnopago: ['si', 'true', '1'].includes(limpiar(r.TIENE_RAZON_NOPAGO).toLowerCase()),
       idusuario,
       idusuariomod: idusuario,
+      idproducto,
       estado: 'activo',
     }));
 
