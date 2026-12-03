@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Card, CardContent } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -8,7 +8,7 @@ import { Checkbox } from '../ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import {
-  ArrowDown, ArrowUp, Ban, Download, Eye, FileText, History, Lock, Pencil, Play, Plus, RotateCcw, Search, Trash2,
+  AlertTriangle, ArrowDown, ArrowUp, Ban, Download, Eye, FileText, History, Lock, Pencil, Play, Plus, RotateCcw, Search, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -229,6 +229,10 @@ function aDefinicion(p: ParametroEditable): ParametroReporte {
   };
 }
 
+function huellaDefinicion(origen: string, sentencia: string, parametros: ParametroReporte[]) {
+  return JSON.stringify({ origen, sentencia: sentencia.trim(), parametros });
+}
+
 function EditorReporte({
   abierto, idreporte, onCerrar, onGuardado,
 }: {
@@ -250,13 +254,21 @@ function EditorReporte({
   const [origen, setOrigen] = useState<'consulta' | 'funcion'>('consulta');
   const [sentencia, setSentencia] = useState('');
   const [limite, setLimite] = useState('100000');
+  const [version, setVersion] = useState(1);
   const [parametros, setParametros] = useState<ParametroEditable[]>([]);
   const [asignados, setAsignados] = useState<string[]>([]);
   const [valoresPrueba, setValoresPrueba] = useState<ValoresReporte>({});
   const [resultado, setResultado] = useState<ResultadoReporte | null>(null);
+  const [errorGuardar, setErrorGuardar] = useState<string | null>(null);
+  // Huella de la definicion cargada: si cambia, el servidor crea una version
+  // nueva y exige el motivo del cambio.
+  const original = useRef<string | null>(null);
+  const refMotivoCambio = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!abierto) return;
+    setErrorGuardar(null);
+    original.current = null;
     getUsuarios().then((u) => setUsuarios(u.filter((x) => x.estado === 'activo'))).catch(() => undefined);
     setResultado(null);
     setMotivoCambio('');
@@ -274,7 +286,9 @@ function EditorReporte({
         setOrigen(r.tipo_origen);
         setSentencia(r.sentencia ?? '');
         setLimite(String(r.limite_filas));
+        setVersion(r.version);
         setParametros(r.parametros.map(aEditable));
+        original.current = huellaDefinicion(r.tipo_origen, r.sentencia ?? '', r.parametros.map((p) => aDefinicion(aEditable(p))));
         setAsignados(r.usuarios ?? []);
         setValoresPrueba(valoresIniciales(r.parametros));
       })
@@ -283,6 +297,8 @@ function EditorReporte({
   }, [abierto, idreporte]);
 
   const definicionParametros = useMemo(() => parametros.map(aDefinicion), [parametros]);
+  const cambiaDefinicion =
+    !!idreporte && original.current !== null && original.current !== huellaDefinicion(origen, sentencia, definicionParametros);
 
   const cambiar = (clave: number, cambios: Partial<ParametroEditable>) =>
     setParametros((ps) => ps.map((p) => (p.clave === clave ? { ...p, ...cambios } : p)));
@@ -342,6 +358,12 @@ function EditorReporte({
   };
 
   const guardar = async () => {
+    setErrorGuardar(null);
+    if (cambiaDefinicion && motivoCambio.trim().length < 10) {
+      setErrorGuardar('Cambió la consulta o los parámetros: indique el motivo del cambio (mínimo 10 caracteres).');
+      refMotivoCambio.current?.focus();
+      return;
+    }
     setGuardando(true);
     const datos = {
       nombre, descripcion, tipo_origen: origen, sentencia, limite_filas: Number(limite),
@@ -358,7 +380,9 @@ function EditorReporte({
         onGuardado(r.idreporte);
       }
     } catch (e) {
-      toast.error(mensajeError(e, 'No se pudo guardar el reporte'));
+      const mensaje = mensajeError(e, 'No se pudo guardar el reporte');
+      setErrorGuardar(mensaje);
+      toast.error(mensaje);
     } finally {
       setGuardando(false);
     }
@@ -393,15 +417,9 @@ function EditorReporte({
             <Input value={descripcion} onChange={(e) => setDescripcion(e.target.value)} placeholder="Qué muestra el reporte" className="h-7 text-xs border-sky-500" />
           </div>
           {idreporte ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs font-medium text-slate-600">Motivo de creación</Label>
-                <p className="min-h-7 px-2 py-1 rounded-md bg-gray-100 text-slate-600">{motivo}</p>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs font-medium text-slate-600">Motivo del cambio (obligatorio si cambia la consulta o los parámetros)</Label>
-                <Input value={motivoCambio} onChange={(e) => setMotivoCambio(e.target.value)} placeholder="Qué se cambió y por qué" className="h-7 text-xs border-sky-500" />
-              </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-medium text-slate-600">Motivo de creación</Label>
+              <p className="min-h-7 px-2 py-1 rounded-md bg-gray-100 text-slate-600">{motivo}</p>
             </div>
           ) : (
             <div className="space-y-1">
@@ -552,6 +570,28 @@ function EditorReporte({
               </>
             )}
           </div>
+
+          {cambiaDefinicion && (
+            <div className="border-2 border-amber-400 bg-amber-50 rounded-md p-2 space-y-1">
+              <Label className="text-xs font-medium text-amber-900">
+                Cambió la consulta o los parámetros: se creará la versión {version + 1}. Motivo del cambio *
+              </Label>
+              <Input
+                ref={refMotivoCambio}
+                value={motivoCambio}
+                onChange={(e) => { setMotivoCambio(e.target.value); setErrorGuardar(null); }}
+                placeholder="Qué se cambió y por qué (mínimo 10 caracteres)"
+                className="h-7 text-xs border-amber-500 bg-white"
+              />
+            </div>
+          )}
+
+          {errorGuardar && (
+            <div className="flex items-start gap-2 border border-red-300 bg-red-50 text-red-700 rounded-md px-2 py-1.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-px" />
+              <span>{errorGuardar}</span>
+            </div>
+          )}
 
           <div className="flex gap-3 pt-1">
             <Button className="flex-1 !h-7" onClick={guardar} disabled={guardando}>{guardando ? 'Guardando...' : idreporte ? 'Guardar cambios' : 'Crear Reporte'}</Button>
