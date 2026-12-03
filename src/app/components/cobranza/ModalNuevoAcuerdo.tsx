@@ -14,11 +14,19 @@ import {
   TableHeader,
   TableRow,
 } from '../ui/table';
-import { Calendar, DollarSign, User, CreditCard, ClipboardList, CheckCircle2, Phone } from 'lucide-react';
+import { Calendar, DollarSign, User, CreditCard, ClipboardList, CheckCircle2, Phone, Paperclip } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAcuerdos, Acuerdo } from '../../context/AcuerdosContext';
+import {
+  createAcuerdo,
+  leerAdjunto,
+  type Acuerdo,
+  type TipificacionFicha,
+  type TipoDocumentoAdjunto,
+} from '../../lib/db';
+import { formatearMoneda as formatearMonedaBase, fechaLocal } from '../../lib/formato';
 
 interface ClienteInfo {
+  idcuenta: string;
   identificacion: string;
   nombre: string;
   cuenta: string;
@@ -27,13 +35,6 @@ interface ClienteInfo {
   montoDeuda: number;
   porcentajeDescuento: number;
   montoCampana: number;
-}
-
-interface AcuerdoVigente {
-  cuenta: string;
-  estado: string;
-  tipificacion: string;
-  fechaCreacion: string;
 }
 
 interface Cuota {
@@ -46,19 +47,33 @@ interface ModalNuevoAcuerdoProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   cliente?: ClienteInfo | null;
-  acuerdoVigente?: AcuerdoVigente | null;
-  onSave?: (data: any) => void;
+  /** Tipificaciones de Promesa (PP) y Convenio (CV) habilitadas para la cuenta. */
+  tipificaciones?: TipificacionFicha[];
+  /** Telefono con el que se esta gestionando, para precargarlo. */
+  telefonoSugerido?: string;
+  onSave?: (data: Acuerdo) => void;
 }
 
 const tiposAcuerdo = [
-  { id: '1', nombre: 'Convenio de Pago' },
-  { id: '2', nombre: 'Promesa de Pago' },
+  { id: 'CV', nombre: 'Convenio de Pago' },
+  { id: 'PP', nombre: 'Promesa de Pago' },
 ];
 
-export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente, onSave }: ModalNuevoAcuerdoProps) {
-  // Hook del contexto de acuerdos
-  const { agregarAcuerdo } = useAcuerdos();
+const TIPOS_DOCUMENTO: TipoDocumentoAdjunto[] = ['Correo', 'Documento', 'Chat-WhatsApp'];
 
+/** Redondea a centimos para que la suma de cuotas cuadre exactamente. */
+const centimos = (v: number) => Math.round(v * 100) / 100;
+
+/** Suma meses a una fecha YYYY-MM-DD sin pasar por UTC. */
+function sumarMeses(fecha: string, meses: number) {
+  const [y, m, d] = fecha.split('-').map(Number);
+  const f = new Date(y, m - 1 + meses, d);
+  return fechaLocal(f);
+}
+
+export function ModalNuevoAcuerdo({
+  open, onOpenChange, cliente, tipificaciones = [], telefonoSugerido, onSave,
+}: ModalNuevoAcuerdoProps) {
   // Estados del formulario - Generación de Acuerdo de Pago
   const [tipoAcuerdo, setTipoAcuerdo] = useState('');
   const [tipificacion, setTipificacion] = useState('');
@@ -73,20 +88,23 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
   const [cuotas, setCuotas] = useState<Cuota[]>([]);
   const [cuotasGeneradas, setCuotasGeneradas] = useState(false);
   const [comentario, setComentario] = useState('');
+  const [archivo, setArchivo] = useState<File | null>(null);
+  const [tipoDocumento, setTipoDocumento] = useState<TipoDocumentoAdjunto>('Documento');
+  const [guardando, setGuardando] = useState(false);
 
   // Estado para diálogo de alerta
   const [alertaAbierto, setAlertaAbierto] = useState(false);
   const [mensajeAlerta, setMensajeAlerta] = useState('');
 
-  // Tipificaciones según tipo de acuerdo
-  const tipificacionesPorTipo = tipoAcuerdo === 'Convenio de Pago'
-    ? [{ id: '1', nombre: 'Acuerdo por Excepción' }]
-    : tipoAcuerdo === 'Promesa de Pago'
-    ? [{ id: '1', nombre: 'Acuerdo pago parcial' }]
-    : [];
+  // Tipificaciones según tipo de acuerdo (configuradas en el producto)
+  const codigoTipo = tiposAcuerdo.find((t) => t.nombre === tipoAcuerdo)?.id;
+  const tipificacionesPorTipo = tipificaciones
+    .filter((t) => t.codtipotipificacion === codigoTipo)
+    .map((t) => ({ id: t.idtipificacion, nombre: t.resultado || t.accion || t.tipo }));
+  const tipificacionSel = tipificaciones.find((t) => t.idtipificacion === tipificacion);
 
-  // Mostrar Cuota Inicial y Cuota Balón solo si tipificación es "Acuerdo por Excepción"
-  const mostrarCuotasEspeciales = tipificacion === 'Acuerdo por Excepción';
+  // El convenio lleva Cuota Inicial (CI) y Cuota Balón (CB)
+  const mostrarCuotasEspeciales = tipoAcuerdo === 'Convenio de Pago';
 
   // Resetear formulario cuando se cierra el modal
   useEffect(() => {
@@ -102,8 +120,12 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
       setCuotas([]);
       setCuotasGeneradas(false);
       setComentario('');
+      setArchivo(null);
+      setTipoDocumento('Documento');
+    } else if (telefonoSugerido && /^\d{9}$/.test(telefonoSugerido)) {
+      setTelefono(telefonoSugerido);
     }
-  }, [open]);
+  }, [open, telefonoSugerido]);
 
   // Resetear tipificación cuando cambia tipo de acuerdo
   useEffect(() => {
@@ -130,17 +152,11 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
 
   // Calcular total de cuotas
   const calcularTotalCuotas = () => {
-    return cuotas.reduce((total, cuota) => total + (cuota.montoCuota || 0), 0);
+    return centimos(cuotas.reduce((total, cuota) => total + (cuota.montoCuota || 0), 0));
   };
 
   // Formatear moneda
-  const formatearMoneda = (valor: number) => {
-    return new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0,
-    }).format(valor);
-  };
+  const formatearMoneda = (valor: number) => formatearMonedaBase(valor, cliente?.moneda);
 
   // Formatear número con decimales solo si es necesario
   const formatearNumero = (valor: number) => {
@@ -151,14 +167,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
   };
 
   // Fecha actual en formato YYYY-MM-DD para limitar inputs de fecha (usando fecha local)
-  const obtenerFechaLocal = () => {
-    const hoy = new Date();
-    const year = hoy.getFullYear();
-    const month = String(hoy.getMonth() + 1).padStart(2, '0');
-    const day = String(hoy.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-  const fechaActual = obtenerFechaLocal();
+  const fechaActual = fechaLocal();
 
   // Generar cuotas
   const handleGenerar = () => {
@@ -178,8 +187,21 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
       toast.error('El número de cuotas debe ser mayor a 0');
       return;
     }
+    const maxCuotas = tipificacionSel?.maxcuotas;
+    if (maxCuotas && parseInt(numeroCuotas) > maxCuotas) {
+      toast.error(`Esta tipificación admite como máximo ${maxCuotas} cuotas`);
+      return;
+    }
+    if (mostrarCuotasEspeciales && parseInt(numeroCuotas) < 2) {
+      toast.error('El convenio necesita al menos 2 cuotas (CI y CB)');
+      return;
+    }
     if (!fechaCompromiso) {
       toast.error('Ingrese la fecha compromiso');
+      return;
+    }
+    if (fechaCompromiso < fechaActual) {
+      toast.error('La fecha compromiso no puede ser anterior a hoy');
       return;
     }
 
@@ -198,59 +220,41 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
 
     const montoTotal = parseFloat(montoNegociado);
     const nCuotas = parseInt(numeroCuotas);
-
-    // Calcular cantidad de cuotas especiales
-    const tieneCI = cuotaIni > 0;
-    const tieneCB = cuotaBal > 0;
-    const cuotasEspeciales = (tieneCI ? 1 : 0) + (tieneCB ? 1 : 0);
-    const cuotasNormales = nCuotas - cuotasEspeciales;
-
-    // Calcular monto para cuotas normales
-    const montoEspeciales = cuotaIni + cuotaBal;
-    const montoRestante = montoTotal - montoEspeciales;
-    const montoPorCuotaNormal = cuotasNormales > 0 ? montoRestante / cuotasNormales : 0;
-
-    // Parsear fecha base
-    const fechaBase = new Date(fechaCompromiso + 'T00:00:00');
-
     const nuevasCuotas: Cuota[] = [];
-    let cuotaIndex = 0;
 
-    // Agregar Cuota Inicial (CI) si existe
-    if (tieneCI) {
-      nuevasCuotas.push({
-        nro: 'CI',
-        montoCuota: cuotaIni,
-        fechaCuota: fechaCompromiso
-      });
-      cuotaIndex++;
-    }
+    if (!mostrarCuotasEspeciales) {
+      // Promesa de pago: cuotas 1..N mensuales; la ultima absorbe el redondeo.
+      const base = centimos(montoTotal / nCuotas);
+      for (let i = 0; i < nCuotas; i++) {
+        nuevasCuotas.push({
+          nro: i + 1,
+          montoCuota: i === nCuotas - 1 ? centimos(montoTotal - base * (nCuotas - 1)) : base,
+          fechaCuota: sumarMeses(fechaCompromiso, i),
+        });
+      }
+    } else {
+      // Convenio: CI, 1..N-2, CB. CI y CB toman el monto indicado o una parte
+      // igual; las intermedias reparten el resto.
+      const parte = centimos(montoTotal / nCuotas);
+      const ci = cuotaIni > 0 ? cuotaIni : parte;
+      const cb = cuotaBal > 0 ? cuotaBal : parte;
+      const intermedias = nCuotas - 2;
+      const resto = centimos(montoTotal - ci - cb);
+      if (resto < 0 || (intermedias === 0 && Math.abs(resto) > 0.009) || (intermedias > 0 && resto <= 0)) {
+        toast.error('La cuota inicial y la cuota balón no cuadran con el monto negociado');
+        return;
+      }
+      const base = intermedias > 0 ? centimos(resto / intermedias) : 0;
 
-    // Agregar cuotas normales
-    for (let i = 0; i < cuotasNormales; i++) {
-      const fechaCuota = new Date(fechaBase);
-      // Si hay CI, las cuotas normales empiezan del siguiente mes
-      const mesOffset = tieneCI ? i + 1 : i;
-      fechaCuota.setMonth(fechaCuota.getMonth() + mesOffset);
-      nuevasCuotas.push({
-        nro: tieneCI ? i + 1 : i + 1,
-        montoCuota: montoPorCuotaNormal,
-        fechaCuota: fechaCuota.toISOString().split('T')[0]
-      });
-      cuotaIndex++;
-    }
-
-    // Agregar Cuota Balón (CB) si existe
-    if (tieneCB) {
-      const fechaCB = new Date(fechaBase);
-      // CB va después de todas las cuotas normales (+1 si hay CI)
-      const mesesOffset = tieneCI ? cuotasNormales + 1 : cuotasNormales;
-      fechaCB.setMonth(fechaCB.getMonth() + mesesOffset);
-      nuevasCuotas.push({
-        nro: 'CB',
-        montoCuota: cuotaBal,
-        fechaCuota: fechaCB.toISOString().split('T')[0]
-      });
+      nuevasCuotas.push({ nro: 'CI', montoCuota: centimos(ci), fechaCuota: fechaCompromiso });
+      for (let i = 0; i < intermedias; i++) {
+        nuevasCuotas.push({
+          nro: i + 1,
+          montoCuota: i === intermedias - 1 ? centimos(resto - base * (intermedias - 1)) : base,
+          fechaCuota: sumarMeses(fechaCompromiso, i + 1),
+        });
+      }
+      nuevasCuotas.push({ nro: 'CB', montoCuota: centimos(cb), fechaCuota: sumarMeses(fechaCompromiso, intermedias + 1) });
     }
 
     setCuotas(nuevasCuotas);
@@ -258,81 +262,89 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
     toast.success('Cuotas generadas correctamente');
   };
 
+  const alertar = (mensaje: string) => {
+    setMensajeAlerta(mensaje);
+    setAlertaAbierto(true);
+  };
+
   // Manejar envío del formulario
-  const handleGuardar = () => {
+  const handleGuardar = async () => {
     // Validaciones
-    if (!telefono.trim()) {
-      setMensajeAlerta('Debe ingresar un número de teléfono.');
-      setAlertaAbierto(true);
+    if (!/^\d{9}$/.test(telefono)) {
+      alertar('El teléfono debe tener exactamente 9 dígitos numéricos.');
       return;
     }
     if (!cuotasGeneradas) {
-      setMensajeAlerta('Debe generar las cuotas antes de guardar.');
-      setAlertaAbierto(true);
+      alertar('Debe generar las cuotas antes de guardar.');
       return;
     }
 
     // Validar que el total de cuotas sea igual al monto negociado
     const totalCuotas = calcularTotalCuotas();
     const montoNegociadoNum = parseFloat(montoNegociado);
-    if (Math.abs(totalCuotas - montoNegociadoNum) > 0.01) {
-      setMensajeAlerta(`El total de las cuotas (${formatearMoneda(totalCuotas)}) debe ser igual al monto negociado (${formatearMoneda(montoNegociadoNum)}).`);
-      setAlertaAbierto(true);
+    if (Math.abs(totalCuotas - montoNegociadoNum) > 0.009) {
+      alertar(`El total de las cuotas (${formatearMoneda(totalCuotas)}) debe ser igual al monto negociado (${formatearMoneda(montoNegociadoNum)}).`);
+      return;
+    }
+    if (cuotas.some((c) => !c.fechaCuota || c.fechaCuota < fechaActual)) {
+      alertar('Todas las cuotas deben tener una fecha igual o posterior a hoy.');
+      return;
+    }
+    if (cuotas.some((c, i) => i > 0 && c.fechaCuota < cuotas[i - 1].fechaCuota)) {
+      alertar('Las fechas de las cuotas deben ir en orden.');
+      return;
+    }
+    if (cuotas.some((c) => !(c.montoCuota > 0))) {
+      alertar('Todas las cuotas deben tener un monto mayor a cero.');
       return;
     }
 
     if (!comentario.trim()) {
-      setMensajeAlerta('Debe ingresar un comentario.');
-      setAlertaAbierto(true);
+      alertar('Debe ingresar un comentario.');
+      return;
+    }
+    if (tipificacionSel?.adjunto_obligatorio && !archivo) {
+      alertar('Esta tipificación exige adjuntar el sustento (correo o documento).');
+      return;
+    }
+    if (!cliente?.idcuenta) {
+      alertar('No se identificó la cuenta del acuerdo.');
       return;
     }
 
-    // Determinar el tipo según la tipificación
-    const tipoDeterminado: 'pre-acuerdo' | 'acuerdo' = tipificacion === 'Acuerdo por Excepción' ? 'pre-acuerdo' : 'acuerdo';
-
-    // Crear el acuerdo
-    const nuevoAcuerdo: Acuerdo = {
-      id: `ACU-${Date.now()}`,
-      producto: cliente?.producto || '',
-      identificacion: cliente?.identificacion || '',
-      nombre: cliente?.nombre || '',
-      cuenta: cliente?.cuenta || '',
-      telefono: telefono,
-      tipoAcuerdo: tipoAcuerdo,
-      tipificacion: tipificacion,
-      montoNegociado: parseFloat(montoNegociado),
-      cuotas: parseInt(numeroCuotas),
-      fechaCreacion: new Date().toISOString().split('T')[0],
-      agente: 'Agente Actual', // Esto debería venir del contexto de usuario
-      estado: 'Creado',
-      moneda: cliente?.moneda || 'COP',
-      deudaTotal: cliente?.montoDeuda || 0,
-      fechaCompromiso: fechaCompromiso,
-      detalleCuotas: cuotas,
-      comentario: comentario,
-      tipo: tipoDeterminado,
-    };
-
-    // Guardar usando el contexto
-    agregarAcuerdo(nuevoAcuerdo);
-
-    if (onSave) {
-      onSave(nuevoAcuerdo);
+    setGuardando(true);
+    try {
+      const adjuntos = archivo ? [await leerAdjunto(archivo, tipoDocumento)] : undefined;
+      const creado = await createAcuerdo({
+        idcuenta: cliente.idcuenta,
+        idtipificacion: tipificacion,
+        telefono,
+        montonegociado: montoNegociadoNum,
+        fechacompromiso: cuotas[0]?.fechaCuota ?? fechaCompromiso,
+        comentario: comentario.trim(),
+        cuotas: cuotas.map((c) => ({ montocuota: centimos(c.montoCuota), fechacompromiso: c.fechaCuota })),
+        adjuntos,
+      });
+      toast.success('Acuerdo registrado como pre-acuerdo, pendiente de aprobación');
+      onSave?.(creado);
+      onOpenChange(false);
+    } catch (e) {
+      alertar(e instanceof Error ? e.message : 'No se pudo guardar el acuerdo');
+    } finally {
+      setGuardando(false);
     }
-
-    toast.success(`${tipoDeterminado === 'pre-acuerdo' ? 'Pre-acuerdo' : 'Acuerdo'} guardado correctamente`);
-    onOpenChange(false);
   };
 
-  // Determinar el título según la tipificación seleccionada
-  const tituloModal = tipificacion === 'Acuerdo por Excepción' ? 'Nuevo Pre-Acuerdo' : 'Nuevo Acuerdo';
+  // Todo acuerdo nuevo nace como pre-acuerdo hasta su aprobación
+  const tituloModal = mostrarCuotasEspeciales ? 'Nuevo Acuerdo - Convenio de Pago' : 'Nuevo Acuerdo';
+  const esConvenio = mostrarCuotasEspeciales;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[785px] max-w-[95vw] max-h-[90vh] overflow-y-auto p-4" onOpenAutoFocus={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold flex items-center gap-2">
-            {tipificacion === 'Acuerdo por Excepción' ? (
+            {esConvenio ? (
               <ClipboardList className="w-5 h-5 text-amber-600" />
             ) : (
               <CheckCircle2 className="w-5 h-5 text-green-600" />
@@ -354,7 +366,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
                 <div className="w-48">
                   <Label className="text-xs font-medium text-slate-600">Identificación</Label>
                   <Input
-                    value={cliente?.identificacion || '12345678'}
+                    value={cliente?.identificacion || ''}
                     readOnly
                     className="h-7 text-xs bg-slate-100"
                   />
@@ -362,7 +374,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
                 <div className="w-[230px]">
                   <Label className="text-xs font-medium text-slate-600">Nombre</Label>
                   <Input
-                    value={cliente?.nombre || 'JUAN PEREZ GARCIA'}
+                    value={cliente?.nombre || ''}
                     readOnly
                     className="h-7 text-xs bg-slate-100"
                   />
@@ -373,7 +385,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
                 <div className="w-48">
                   <Label className="text-xs font-medium text-slate-600">Cuenta</Label>
                   <Input
-                    value={cliente?.cuenta || 'TC-001-2024'}
+                    value={cliente?.cuenta || ''}
                     readOnly
                     className="h-7 text-xs bg-slate-100"
                   />
@@ -381,7 +393,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
                 <div className="w-[276px]">
                   <Label className="text-xs font-medium text-slate-600">Producto</Label>
                   <Input
-                    value={cliente?.producto || 'Tarjeta de Crédito'}
+                    value={cliente?.producto || ''}
                     readOnly
                     className="h-7 text-xs bg-slate-100"
                   />
@@ -392,7 +404,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
                 <div className="w-24">
                   <Label className="text-xs font-medium text-slate-600">Moneda</Label>
                   <Input
-                    value={cliente?.moneda || 'COP'}
+                    value={cliente?.moneda || 'PEN'}
                     readOnly
                     className="h-7 text-xs bg-slate-100"
                   />
@@ -400,7 +412,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
                 <div className="w-32">
                   <Label className="text-xs font-medium text-slate-600">Monto Deuda</Label>
                   <Input
-                    value={formatearMoneda(cliente?.montoDeuda || 2500000)}
+                    value={formatearMoneda(cliente?.montoDeuda || 0)}
                     readOnly
                     className="h-7 text-xs bg-slate-100 font-semibold text-red-600"
                   />
@@ -408,7 +420,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
                 <div className="w-24">
                   <Label className="text-xs font-medium text-slate-600">% Descuento</Label>
                   <Input
-                    value={cliente?.porcentajeDescuento || '0%'}
+                    value={`${cliente?.porcentajeDescuento ?? 0}%`}
                     readOnly
                     className="h-7 text-xs bg-slate-100"
                   />
@@ -457,7 +469,7 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
                     </SelectTrigger>
                     <SelectContent>
                       {tipificacionesPorTipo.map((tip) => (
-                        <SelectItem key={tip.id} value={tip.nombre}>
+                        <SelectItem key={tip.id} value={tip.id}>
                           {tip.nombre}
                         </SelectItem>
                       ))}
@@ -657,6 +669,30 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
               placeholder="Ingrese observaciones o comentarios..."
               className="text-xs min-h-[60px] resize-none"
             />
+            {tipificacionSel?.permite_adjunto && (
+              <div className="flex items-center gap-2 mt-2">
+                <Paperclip className="w-3.5 h-3.5 text-slate-500" />
+                <Label className="text-xs font-medium text-slate-600 shrink-0">
+                  Sustento{tipificacionSel.adjunto_obligatorio ? ' (obligatorio)' : ''}
+                </Label>
+                <Select value={tipoDocumento} onValueChange={(v) => setTipoDocumento(v as TipoDocumentoAdjunto)}>
+                  <SelectTrigger className="!h-7 text-xs w-36">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TIPOS_DOCUMENTO.map((t) => (
+                      <SelectItem key={t} value={t}>{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.eml,.msg,.txt,.doc,.docx"
+                  onChange={(e) => setArchivo(e.target.files?.[0] ?? null)}
+                  className="h-7 text-xs flex-1"
+                />
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -675,9 +711,10 @@ export function ModalNuevoAcuerdo({ open, onOpenChange, cliente, acuerdoVigente,
             type="button"
             size="sm"
             onClick={handleGuardar}
+            disabled={guardando}
             className="h-7 bg-sky-500 hover:bg-sky-600"
           >
-            GUARDAR
+            {guardando ? 'GUARDANDO...' : 'GUARDAR'}
           </Button>
         </DialogFooter>
       </DialogContent>

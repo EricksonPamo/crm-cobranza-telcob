@@ -1,11 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '../ui/dialog';
 import { Textarea } from '../ui/textarea';
 import {
@@ -31,6 +30,7 @@ import {
   TableHeader,
   TableRow,
 } from '../ui/table';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import {
   Building2,
   Phone,
@@ -40,45 +40,57 @@ import {
   Calendar,
   FileText,
   History,
-  MessageSquare,
   DollarSign,
   CreditCard,
   User,
-  Plus,
   Handshake,
   ArrowLeft,
   AlertCircle,
   Clock,
   AlertTriangle,
   UserCircle,
-  ChevronDown,
   Pencil,
   XCircle,
   ArrowRightFromLine,
-  Wallet,
   Tag,
+  RotateCcw,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { roleLabels } from '../../data/modules';
+import { useAuth } from '../../contexts/AuthContext';
 import { ModalEdicionAcuerdo } from './ModalEdicionAcuerdo';
 import { ModalNuevoAcuerdo } from './ModalNuevoAcuerdo';
+import {
+  ApiError,
+  ESTADOS_VIGENTES,
+  bloquearFicha,
+  createGestion,
+  getCatalogosFicha,
+  getFicha,
+  getGestionesPorCuenta,
+  getTelefonosDeCuenta,
+  liberarBloqueoFicha,
+  liberarBloqueoFichaAlSalir,
+  reactivarAcuerdo,
+  renovarBloqueoFicha,
+  type CatalogosFicha,
+  type Ficha,
+  type FichaColumna,
+  type Gestion,
+  type MotivoAgenda,
+  type TelefonoResumen,
+  type TelefonoSinGestion,
+  type TipificacionFicha,
+} from '../../lib/db';
+import {
+  fechaLocal,
+  formatearFecha as formatearFechaBase,
+  formatearFechaHora,
+  formatearMoneda as formatearMonedaBase,
+  mensajeError,
+} from '../../lib/formato';
 
 // Tipos de datos
-interface DatosPersonales {
-  tipoDocumento: string;
-  identificacion: string;
-  nombre: string;
-  fechaNacimiento: string;
-  estadoCivil: string;
-  telefono: string;
-  telefonoAlternativo: string;
-  email: string;
-  direccion: string;
-  ciudad: string;
-  departamento: string;
-  empresa: string;
-  cargo: string;
-}
-
 interface Cuenta {
   id: string;
   cuenta: string;
@@ -90,6 +102,7 @@ interface Cuenta {
   interesesGenerados: number;
   fechaUltimoPago: string;
   montoUltimoPago: number;
+  datos: Record<string, unknown>;
 }
 
 interface Campana {
@@ -100,70 +113,40 @@ interface Campana {
   porcentajeDescuento: number;
   montoCampana: number;
   detalle: string;
+  datos: Record<string, unknown>;
 }
 
 interface AcuerdoVigente {
   id: string;
   producto: string;
+  moneda: string;
   montoTotal: number;
   cuotas: number;
   cuotasPagadas: number;
   cuotasVencidas: number;
   proximaCuota: string;
-  estado: 'Aprobado' | 'Aprobado por Excepcion' | 'Aprobado Interno';
+  estado: string;
+  tipo: 'pre-acuerdo' | 'acuerdo';
   tipificacion: string;
   fechaCreacion: string;
 }
 
-interface HistorialAcuerdo {
-  id: string;
-  cuenta: string;
-  tipo: 'Promesa de Pago' | 'Convenio de Pago';
-  tipificacion: string;
-  telefono: string;
-  montoAcuerdo: number;
-  cantidadCuotas: number;
-  fechaCreacion: string;
-  agente: string;
-  estado: 'Cumplido' | 'Incumplido';
+/** Datos de la cuenta que Clientes deja en sessionStorage al abrir la ficha. */
+interface ClienteSesion {
+  idcuenta?: string;
+  id?: string;
+  identificacion?: string;
+  nombreCliente?: string;
 }
 
-// Datos simulados por defecto
-const datosClienteDefault: DatosPersonales = {
-  tipoDocumento: 'DNI',
-  identificacion: '12345678',
-  nombre: 'JUAN PEREZ GARCIA',
-  fechaNacimiento: '15/03/1985',
-  estadoCivil: 'Casado',
-  telefono: '3101234567',
-  telefonoAlternativo: '3209876543',
-  email: 'juan.perez@email.com',
-  direccion: 'Calle 123 #45-67, Apt 501',
-  ciudad: 'Bogota',
-  departamento: 'Cundinamarca',
-  empresa: 'Empresa ABC S.A.S.',
-  cargo: 'Analista Financiero',
-};
+type TipoFormulario = 'CD' | 'CI' | 'NOC';
 
 // Funciones auxiliares
-const formatearMoneda = (valor: number) => {
-  return new Intl.NumberFormat('es-CO', {
-    style: 'currency',
-    currency: 'COP',
-    minimumFractionDigits: 0,
-  }).format(valor);
-};
+const formatearMoneda = (valor: number, moneda?: string) => formatearMonedaBase(valor, moneda);
 
-const formatearFecha = (fecha: string) => {
-  const [year, month, day] = fecha.split('-');
-  return `${day}/${month}/${year}`;
-};
+const formatearFecha = (fecha: string) => formatearFechaBase(fecha) || '-';
 
-const formatearFechaHora = (fechaHora: string) => {
-  return fechaHora;
-};
-
-const getEstadoAcuerdoColor = (estado: AcuerdoVigente['estado']) => {
+const getEstadoAcuerdoColor = (estado: string) => {
   switch (estado) {
     case 'Aprobado':
       return 'bg-green-100 text-green-800 border-green-300';
@@ -171,13 +154,60 @@ const getEstadoAcuerdoColor = (estado: AcuerdoVigente['estado']) => {
       return 'bg-blue-100 text-blue-800 border-blue-300';
     case 'Aprobado Interno':
       return 'bg-purple-100 text-purple-800 border-purple-300';
+    case 'Creado':
+      return 'bg-amber-100 text-amber-800 border-amber-300';
     default:
       return 'bg-gray-100 text-gray-800 border-gray-300';
   }
 };
 
+/** Nombre del tipo de gestion como lo muestra la Ficha, a partir del codigo. */
+const NOMBRE_TIPO: Record<string, string> = {
+  CD: 'Contacto Directo',
+  CI: 'Contacto Indirecto',
+  NOC: 'No Contacto',
+  PP: 'Promesa de Pago',
+  CV: 'Convenio de Pago',
+  PA: 'Pre-Acuerdo',
+  PAG: 'Pago',
+};
+
+const ETIQUETA_REGISTRO: Record<string, string> = {
+  pago: 'Pago de cuota',
+  reprogramacion: 'Reprogramación',
+  cambio_estado: 'Cambio de estado',
+  acuerdo: 'Acuerdo',
+};
+
+/** Icono y color de cada grupo de Datos Personales (segun ficha_segmento). */
+const ESTILO_GRUPO: Record<string, { icono: typeof Phone; caja: string; texto: string; abierto: string }> = {
+  contacto: { icono: Phone, caja: 'bg-green-100', texto: 'text-green-600', abierto: 'data-[state=open]:bg-indigo-50' },
+  ubicacion: { icono: MapPin, caja: 'bg-amber-100', texto: 'text-amber-600', abierto: 'data-[state=open]:bg-amber-50' },
+  representante: { icono: User, caja: 'bg-violet-100', texto: 'text-violet-600', abierto: 'data-[state=open]:bg-violet-50' },
+  laboral: { icono: Briefcase, caja: 'bg-cyan-100', texto: 'text-cyan-600', abierto: 'data-[state=open]:bg-cyan-50' },
+};
+const estiloGrupo = (grupo: string) =>
+  ESTILO_GRUPO[grupo.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()] ??
+  { icono: FileText, caja: 'bg-slate-100', texto: 'text-slate-600', abierto: 'data-[state=open]:bg-slate-50' };
+
+/** Valor de una columna configurada en la plantilla, listo para mostrar. */
+function valorColumna(col: FichaColumna, datos: Record<string, unknown>, moneda?: string) {
+  const v = datos?.[col.campo];
+  if (v === null || v === undefined || v === '') return '-';
+  const tipo = (col.tipodato ?? '').toLowerCase();
+  if (/numeric|decimal|monto|money/.test(tipo) || /monto|deuda|saldo|interes|pago/i.test(col.campo)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) return formatearMoneda(n, moneda);
+  }
+  if (/date|fecha/.test(tipo) || /^fecha/i.test(col.campo)) return formatearFecha(String(v));
+  return String(v);
+}
+
+const SEGUNDOS_RENOVAR_BLOQUEO = 120;
+
 export function FichaGestion() {
   const navigate = useNavigate();
+  const { currentUser } = useAuth();
   const [tabDerecho, setTabDerecho] = useState('gestiones');
   const [filtroOrigen, setFiltroOrigen] = useState<'todos' | 'Asignacion' | 'Search' | 'SBI'>('todos');
   const [tabInferiorIzquierdo, setTabInferiorIzquierdo] = useState('gestiones-destacadas');
@@ -199,7 +229,7 @@ export function FichaGestion() {
   const [filtroHaEstado, setFiltroHaEstado] = useState('');
   const [paginaHistorialAcuerdos, setPaginaHistorialAcuerdos] = useState(1);
 
-  // Estados para el formulario de contacto directo
+  // Estados para el formulario de contacto directo (guardan ids)
   const [cdTelefono, setCdTelefono] = useState('');
   const [cdTipificacion, setCdTipificacion] = useState('');
   const [cdRazonNoPago, setCdRazonNoPago] = useState('');
@@ -221,479 +251,295 @@ export function FichaGestion() {
   // Estados para el formulario de agendamiento
   const [agFecha, setAgFecha] = useState('');
   const [agHora, setAgHora] = useState('');
-  const [agMotivo, setAgMotivo] = useState<'seguimiento' | 'recordatorio_pago' | 'negociacion'>('seguimiento');
+  const [agMotivo, setAgMotivo] = useState<MotivoAgenda>('seguimiento');
   const [agObservacion, setAgObservacion] = useState('');
+  // Agendamiento listo para enviarse junto con la gestion
+  const [agendaPendiente, setAgendaPendiente] = useState<
+    { fechaagenda: string; horaagenda: string; motivo: MotivoAgenda; observacion: string } | null
+  >(null);
+
+  // Datos del API
+  const [idcuenta, setIdcuenta] = useState<string | null>(null);
+  const [ficha, setFicha] = useState<Ficha | null>(null);
+  const [catalogos, setCatalogos] = useState<CatalogosFicha | null>(null);
+  const [gestiones, setGestiones] = useState<Gestion[]>([]);
+  const [telefonos, setTelefonos] = useState<{ gestionados: TelefonoResumen[]; sinGestion: TelefonoSinGestion[] }>({
+    gestionados: [],
+    sinGestion: [],
+  });
+  const [cargando, setCargando] = useState(true);
+  const [errorCarga, setErrorCarga] = useState<string | null>(null);
+  const [guardandoGestion, setGuardandoGestion] = useState(false);
+  const [dialogoContinuar, setDialogoContinuar] = useState(false);
+  const [acuerdoReactivar, setAcuerdoReactivar] = useState<{ id: string; cuenta: string; previo: string } | null>(null);
+  const [comentarioReactivar, setComentarioReactivar] = useState('');
+  const [modalSoloLectura, setModalSoloLectura] = useState(false);
+  const fichaLiberada = useRef(false);
 
   // Resetear formularios al cambiar de pestaña
   useEffect(() => {
-    // Resetear formulario de Contacto Directo
+    limpiarFormularios();
+  }, [tabInferiorIzquierdo]);
+
+  function limpiarFormularios() {
     setCdTelefono('');
     setCdTipificacion('');
     setCdRazonNoPago('');
     setCdComentario('');
-    // Resetear formulario de Contacto Indirecto
     setCiTelefono('');
     setCiTipificacion('');
     setCiVinculoCliente('');
     setCiComentario('');
-    // Resetear formulario de No Contacto
     setNcTelefono('');
     setNcTipificacion('');
     setNcComentario('');
-  }, [tabInferiorIzquierdo]);
+    setAgendaPendiente(null);
+  }
 
-  // Tipificaciones para contacto directo
-  const tipificacionesContactoDirecto = [
-    { id: '1', nombre: 'Cliente confirma pago', muestraRazones: false },
-    { id: '2', nombre: 'Promesa de pago', muestraRazones: false },
-    { id: '3', nombre: 'Cliente no puede pagar', muestraRazones: true },
-    { id: '4', nombre: 'Negativa de pago', muestraRazones: true },
-    { id: '5', nombre: 'Solicitud de convenio', muestraRazones: false },
-  ];
+  // ---------- Carga de la ficha ----------
 
-  // Razones de no pago
-  const razonesNoPago = [
-    { id: '1', nombre: 'Problemas económicos' },
-    { id: '2', nombre: 'Desempleo' },
-    { id: '3', nombre: 'Enfermedad familiar' },
-    { id: '4', nombre: 'Gastos imprevistos' },
-    { id: '5', nombre: 'Olvido de fecha de pago' },
-  ];
+  const cargarDatos = useCallback(async (id: string) => {
+    const [f, c, g, t] = await Promise.all([
+      getFicha(id),
+      getCatalogosFicha(id),
+      getGestionesPorCuenta(id, { limit: 200 }),
+      getTelefonosDeCuenta(id),
+    ]);
+    setFicha(f);
+    setCatalogos(c);
+    setGestiones(g.datos);
+    setTelefonos(t);
+  }, []);
 
-  // Tipificaciones para contacto indirecto
-  const tipificacionesContactoIndirecto = [
-    { id: '1', nombre: 'Contacto con familia', muestraVinculos: true },
-    { id: '2', nombre: 'Contacto con tercero', muestraVinculos: true },
-    { id: '3', nombre: 'Mensaje dejado', muestraVinculos: false },
-    { id: '4', nombre: 'Referencia actualizada', muestraVinculos: false },
-    { id: '5', nombre: 'Datos de ubicación', muestraVinculos: false },
-  ];
+  const recargar = useCallback(async () => {
+    if (!idcuenta) return;
+    try {
+      await cargarDatos(idcuenta);
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo actualizar la ficha'));
+    }
+  }, [idcuenta, cargarDatos]);
 
-  // Vínculos con el cliente - Para familia
-  const vinculosFamilia = [
-    { id: '1', nombre: 'Padre' },
-    { id: '2', nombre: 'Madre' },
-    { id: '3', nombre: 'Esposo/a' },
-    { id: '4', nombre: 'Hijo/a' },
-    { id: '5', nombre: 'Hermano/a' },
-    { id: '6', nombre: 'Abuelo/a' },
-    { id: '7', nombre: 'Tío/a' },
-    { id: '8', nombre: 'Primo/a' },
-  ];
+  useEffect(() => {
+    // La cuenta llega por ?idcuenta= o desde Clientes por sessionStorage.
+    const porUrl = new URLSearchParams(window.location.search).get('idcuenta');
+    let id = porUrl;
+    if (!id) {
+      try {
+        const sesion: ClienteSesion | null = JSON.parse(sessionStorage.getItem('clienteGestion') || 'null');
+        id = sesion?.idcuenta ?? sesion?.id ?? null;
+      } catch {
+        id = null;
+      }
+    }
+    if (!id) {
+      setCargando(false);
+      return;
+    }
+    setIdcuenta(id);
 
-  // Vínculos con el cliente - Para tercero
-  const vinculosTercero = [
-    { id: '1', nombre: 'Compañero de trabajo' },
-    { id: '2', nombre: 'Vecino' },
-    { id: '3', nombre: 'Amigo' },
-    { id: '4', nombre: 'Conocido' },
-    { id: '5', nombre: 'Empleador' },
-    { id: '6', nombre: 'Representante legal' },
-    { id: '7', nombre: 'Otro' },
-  ];
+    let cancelado = false;
+    (async () => {
+      try {
+        // Re-tomar el bloqueo es idempotente para el mismo usuario y protege
+        // la ficha si se abrio directamente por URL.
+        await bloquearFicha(id!);
+        await cargarDatos(id!);
+      } catch (e) {
+        if (!cancelado) {
+          setErrorCarga(
+            e instanceof ApiError && e.status === 409
+              ? e.message
+              : mensajeError(e, 'No se pudo cargar la ficha de gestión')
+          );
+        }
+      } finally {
+        if (!cancelado) setCargando(false);
+      }
+    })();
+    return () => {
+      cancelado = true;
+    };
+  }, [cargarDatos]);
 
-  // Tipificaciones para no contacto
-  const tipificacionesNoContacto = [
-    { id: '1', nombre: 'Número no existe' },
-    { id: '2', nombre: 'Número equivocado' },
-    { id: '3', nombre: 'Sin respuesta' },
-    { id: '4', nombre: 'Buzón de voz' },
-    { id: '5', nombre: 'Teléfono apagado' },
-    { id: '6', nombre: 'Fuera de servicio' },
-    { id: '7', nombre: 'Línea ocupada' },
-  ];
+  // Mantener vivo el bloqueo mientras la ficha este abierta.
+  useEffect(() => {
+    if (!idcuenta || errorCarga) return;
+    const intervalo = setInterval(() => {
+      renovarBloqueoFicha(idcuenta).catch((e) => {
+        // 409: la ficha se libero desde Clientes (limite de fichas) o la tomo
+        // otro agente tras caducar; seguir gestionando ya no es seguro.
+        if (e instanceof ApiError && e.status === 409) {
+          fichaLiberada.current = true;
+          setErrorCarga('Esta ficha fue liberada y ya no está bloqueada para usted. Vuelva a abrirla desde Clientes.');
+        }
+      });
+    }, SEGUNDOS_RENOVAR_BLOQUEO * 1000);
+    return () => clearInterval(intervalo);
+  }, [idcuenta, errorCarga]);
 
-  // Datos simulados de gestiones destacadas
-  const gestionesDestacadas = [
-    {
-      id: '1',
-      tipo: 'Contacto Directo',
-      tipificacion: 'Cliente confirmó pago',
-      telefono: '3101234567',
-      observacion: 'El cliente confirmó que realizará el pago el día viernes',
-      fechaGestion: '2026-03-15 10:30',
-      agente: 'Carlos Mendoza',
-    },
-    {
-      id: '2',
-      tipo: 'Promesa de Pago',
-      tipificacion: 'Promesa registrada',
-      telefono: '3209876543',
-      observacion: 'Promesa de pago por $500.000 para el 20/03/2026',
-      fechaGestion: '2026-03-14 14:45',
-      agente: 'Ana García',
-    },
-    {
-      id: '3',
-      tipo: 'Contacto Indirecto',
-      tipificacion: 'Mensaje con familiar',
-      telefono: '3154567890',
-      observacion: 'Se dejó mensaje con el esposo del cliente',
-      fechaGestion: '2026-03-13 09:15',
-      agente: 'Luis Rodríguez',
-    },
-    {
-      id: '4',
-      tipo: 'Convenio de Pago',
-      tipificacion: 'Acuerdo firmado',
-      telefono: '3101234567',
-      observacion: 'Se firmó convenio de 6 cuotas de $200.000 cada una',
-      fechaGestion: '2026-03-12 16:00',
-      agente: 'María López',
-    },
-    {
-      id: '5',
-      tipo: 'No Contacto',
-      tipificacion: 'Número no existe',
-      telefono: '3001112222',
-      observacion: 'El número proporcionado no existe o está cancelado',
-      fechaGestion: '2026-03-11 11:20',
-      agente: 'Pedro Sánchez',
-    },
-  ];
+  const limpiarSesionFicha = () => {
+    sessionStorage.removeItem('fichaGestionAbierta');
+    sessionStorage.removeItem('clienteGestion');
+    sessionStorage.removeItem('clienteGestionId');
+    localStorage.removeItem('fichaHeartbeat');
+  };
 
-  // Datos simulados de teléfonos
-  const telefonosCliente = [
-    {
-      id: '1',
-      telefono: '3101234567',
-      origen: 'Titular',
-      tipoOrigen: 'Asignacion' as const,
-      cd: 5,
-      ci: 2,
-      noc: 1,
-      inv: 0,
-      mejorGestion: { tipo: 'CD', fecha: '2026-04-02' },
-      ultimaGestion: { tipo: 'NOC', fecha: '2026-04-01' },
-    },
-    {
-      id: '2',
-      telefono: '3209876543',
-      origen: 'Referencia',
-      tipoOrigen: 'Asignacion' as const,
-      cd: 3,
-      ci: 4,
-      noc: 2,
-      inv: 1,
-      mejorGestion: { tipo: 'CI', fecha: '2026-04-01' },
-      ultimaGestion: { tipo: 'CD', fecha: '2026-03-30' },
-    },
-    {
-      id: '3',
-      telefono: '3154567890',
-      origen: 'Laboral',
-      tipoOrigen: 'Search' as const,
-      cd: 2,
-      ci: 1,
-      noc: 3,
-      inv: 0,
-      mejorGestion: { tipo: 'CD', fecha: '2026-03-28' },
-      ultimaGestion: { tipo: 'NOC', fecha: '2026-03-27' },
-    },
-    {
-      id: '4',
-      telefono: '3001112222',
-      origen: 'Titular',
-      tipoOrigen: 'Search' as const,
-      cd: 0,
-      ci: 0,
-      noc: 5,
-      inv: 2,
-      mejorGestion: { tipo: 'NOC', fecha: '2026-03-25' },
-      ultimaGestion: { tipo: 'INV', fecha: '2026-03-24' },
-    },
-    {
-      id: '5',
-      telefono: '3112223333',
-      origen: 'Referencia',
-      tipoOrigen: 'SBI' as const,
-      cd: 1,
-      ci: 3,
-      noc: 2,
-      inv: 0,
-      mejorGestion: { tipo: 'CI', fecha: '2026-03-20' },
-      ultimaGestion: { tipo: 'CD', fecha: '2026-03-19' },
-    },
-  ];
+  useEffect(() => {
+    // Escuchar señal de cierre desde otra pestaña
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'cerrarFichaAnterior') {
+        if (idcuenta && !fichaLiberada.current) {
+          fichaLiberada.current = true;
+          liberarBloqueoFichaAlSalir(idcuenta);
+        }
+        limpiarSesionFicha();
+        window.close();
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
 
-  // Datos simulados de teléfonos sin gestión
-  const telefonosSinGestion = [
-    {
-      id: '1',
-      telefono: '3215551234',
-      tipoOrigen: 'Asignacion' as const,
-      fechaCarga: '2026-03-10 09:30',
-    },
-    {
-      id: '2',
-      telefono: '3109876543',
-      tipoOrigen: 'Asignacion' as const,
-      fechaCarga: '2026-03-12 14:45',
-    },
-    {
-      id: '3',
-      telefono: '3156789012',
-      tipoOrigen: 'Search' as const,
-      fechaCarga: '2026-03-08 11:20',
-    },
-    {
-      id: '4',
-      telefono: '3004567890',
-      tipoOrigen: 'Search' as const,
-      fechaCarga: '2026-03-15 16:00',
-    },
-    {
-      id: '5',
-      telefono: '3112345678',
-      tipoOrigen: 'SBI' as const,
-      fechaCarga: '2026-03-05 10:15',
-    },
-    {
-      id: '6',
-      telefono: '3201112233',
-      tipoOrigen: 'SBI' as const,
-      fechaCarga: '2026-03-18 08:30',
-    },
-  ];
+    // Heartbeat: indica a Clientes que la ficha sigue abierta
+    const heartbeatInterval = setInterval(() => {
+      localStorage.setItem('fichaHeartbeat', Date.now().toString());
+    }, 1000);
 
-  // Datos simulados de historial de pagos
-  const historialPagos = [
-    {
-      id: '1',
-      cuenta: 'TC-001-2024',
-      fecha: '2026-04-01',
-      monto: 250000,
-    },
-    {
-      id: '2',
-      cuenta: 'TC-001-2024',
-      fecha: '2026-03-15',
-      monto: 500000,
-    },
-    {
-      id: '3',
-      cuenta: 'CP-045-2024',
-      fecha: '2026-03-10',
-      monto: 750000,
-    },
-    {
-      id: '4',
-      cuenta: 'TC-002-2024',
-      fecha: '2026-02-28',
-      monto: 320000,
-    },
-    {
-      id: '5',
-      cuenta: 'CP-045-2024',
-      fecha: '2026-02-15',
-      monto: 500000,
-    },
-  ];
+    // Liberar la ficha cuando se cierra la pestaña/ventana
+    const handleBeforeUnload = () => {
+      if (idcuenta && !fichaLiberada.current) {
+        fichaLiberada.current = true;
+        liberarBloqueoFichaAlSalir(idcuenta);
+      }
+      limpiarSesionFicha();
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
 
-  // Datos simulados de cancelaciones
-  const cancelaciones = [
-    {
-      id: '1',
-      cuenta: 'TC-001-2024',
-      tipoAcuerdo: 'Promesa de Pago',
-      tipificacion: 'PP-001',
-      estado: 'Cancelado',
-    },
-    {
-      id: '2',
-      cuenta: 'CP-045-2024',
-      tipoAcuerdo: 'Convenio de Pago',
-      tipificacion: 'CV-002',
-      estado: 'Cancelado',
-    },
-    {
-      id: '3',
-      cuenta: 'TC-002-2024',
-      tipoAcuerdo: 'Promesa de Pago',
-      tipificacion: 'PP-003',
-      estado: 'Cancelado',
-    },
-  ];
+    return () => {
+      clearInterval(heartbeatInterval);
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      localStorage.removeItem('fichaHeartbeat');
+    };
+  }, [idcuenta]);
 
-  // Datos simulados de retiros
-  const retiros = [
-    {
-      id: '1',
-      tipoRetiro: 'Cuenta',
-      valor: 'TC-001-2024',
-      fecha: '2026-03-15 10:30',
-      motivo: 'Cliente solicita baja del producto',
-    },
-    {
-      id: '2',
-      tipoRetiro: 'Telefono',
-      valor: '3101234567',
-      fecha: '2026-03-10 14:45',
-      motivo: 'Numero incorrecto',
-    },
-    {
-      id: '3',
-      tipoRetiro: 'Correo',
-      valor: 'cliente@email.com',
-      fecha: '2026-03-08 09:15',
-      motivo: 'Correo no valido',
-    },
-    {
-      id: '4',
-      tipoRetiro: 'Telefono',
-      valor: '3209876543',
-      fecha: '2026-02-28 16:00',
-      motivo: 'Telefono descontinuado',
-    },
-  ];
+  // ---------- Catalogos de tipificacion ----------
 
-  // Datos simulados de historial de acuerdos
-  const historialAcuerdos = [
-    {
-      id: '1',
-      cuenta: 'TC-001-2024',
-      tipo: 'Promesa de Pago',
-      tipificacion: 'PP-001',
-      telefono: '3101234567',
-      montoAcuerdo: 1500000,
-      cantidadCuotas: 3,
-      fechaCreacion: '2026-03-15 10:30',
-      agente: 'Carlos Mendoza',
-      estado: 'Cumplido',
-    },
-    {
-      id: '2',
-      cuenta: 'CP-045-2024',
-      tipo: 'Convenio de Pago',
-      tipificacion: 'CV-002',
-      telefono: '3209876543',
-      montoAcuerdo: 3000000,
-      cantidadCuotas: 6,
-      fechaCreacion: '2026-03-12 14:45',
-      agente: 'Ana García',
-      estado: 'Incumplido',
-    },
-    {
-      id: '3',
-      cuenta: 'TC-789-2023',
-      tipo: 'Promesa de Pago',
-      tipificacion: 'PP-003',
-      telefono: '3154567890',
-      montoAcuerdo: 800000,
-      cantidadCuotas: 2,
-      fechaCreacion: '2026-03-10 09:15',
-      agente: 'Luis Rodríguez',
-      estado: 'Cumplido',
-    },
-    {
-      id: '4',
-      cuenta: 'CV-123-2024',
-      tipo: 'Convenio de Pago',
-      tipificacion: 'CV-004',
-      telefono: '3101234567',
-      montoAcuerdo: 5000000,
-      cantidadCuotas: 10,
-      fechaCreacion: '2026-03-08 16:00',
-      agente: 'María López',
-      estado: 'Cumplido',
-    },
-    {
-      id: '5',
-      cuenta: 'TC-001-2024',
-      tipo: 'Promesa de Pago',
-      tipificacion: 'PP-005',
-      telefono: '3001112222',
-      montoAcuerdo: 600000,
-      cantidadCuotas: 1,
-      fechaCreacion: '2026-03-05 11:20',
-      agente: 'Pedro Sánchez',
-      estado: 'Incumplido',
-    },
-    {
-      id: '6',
-      cuenta: 'CP-045-2024',
-      tipo: 'Convenio de Pago',
-      tipificacion: 'CV-006',
-      telefono: '3101234567',
-      montoAcuerdo: 2500000,
-      cantidadCuotas: 5,
-      fechaCreacion: '2026-02-28 10:30',
-      agente: 'Carlos Mendoza',
-      estado: 'Cumplido',
-    },
-    {
-      id: '7',
-      cuenta: 'TC-789-2023',
-      tipo: 'Promesa de Pago',
-      tipificacion: 'PP-007',
-      telefono: '3209876543',
-      montoAcuerdo: 1200000,
-      cantidadCuotas: 4,
-      fechaCreacion: '2026-02-25 14:15',
-      agente: 'Ana García',
-      estado: 'Cumplido',
-    },
-    {
-      id: '8',
-      cuenta: 'CV-123-2024',
-      tipo: 'Convenio de Pago',
-      tipificacion: 'CV-008',
-      telefono: '3154567890',
-      montoAcuerdo: 4500000,
-      cantidadCuotas: 9,
-      fechaCreacion: '2026-02-20 09:00',
-      agente: 'Luis Rodríguez',
-      estado: 'Incumplido',
-    },
-    {
-      id: '9',
-      cuenta: 'TC-001-2024',
-      tipo: 'Promesa de Pago',
-      tipificacion: 'PP-009',
-      telefono: '3101234567',
-      montoAcuerdo: 900000,
-      cantidadCuotas: 3,
-      fechaCreacion: '2026-02-15 15:30',
-      agente: 'María López',
-      estado: 'Cumplido',
-    },
-    {
-      id: '10',
-      cuenta: 'CP-045-2024',
-      tipo: 'Convenio de Pago',
-      tipificacion: 'CV-010',
-      telefono: '3001112222',
-      montoAcuerdo: 3800000,
-      cantidadCuotas: 8,
-      fechaCreacion: '2026-02-10 11:45',
-      agente: 'Pedro Sánchez',
-      estado: 'Cumplido',
-    },
-    {
-      id: '11',
-      cuenta: 'TC-789-2023',
-      tipo: 'Promesa de Pago',
-      tipificacion: 'PP-011',
-      telefono: '3209876543',
-      montoAcuerdo: 700000,
-      cantidadCuotas: 2,
-      fechaCreacion: '2026-02-05 10:00',
-      agente: 'Carlos Mendoza',
-      estado: 'Incumplido',
-    },
-    {
-      id: '12',
-      cuenta: 'CV-123-2024',
-      tipo: 'Convenio de Pago',
-      tipificacion: 'CV-012',
-      telefono: '3154567890',
-      montoAcuerdo: 6000000,
-      cantidadCuotas: 12,
-      fechaCreacion: '2026-01-30 14:30',
-      agente: 'Ana García',
-      estado: 'Cumplido',
-    },
-  ];
+  const tipificacionesDe = (codigo: string): TipificacionFicha[] => catalogos?.porTipo?.[codigo] ?? [];
+  const nombreTip = (t: TipificacionFicha) => t.resultado || t.accion || t.tipo;
+
+  const tipificacionesContactoDirecto = tipificacionesDe('CD').map((t) => ({
+    id: t.idtipificacion,
+    nombre: nombreTip(t),
+    muestraRazones: t.razones.length > 0,
+    razones: t.razones,
+  }));
+
+  const tipificacionesContactoIndirecto = tipificacionesDe('CI').map((t) => ({
+    id: t.idtipificacion,
+    nombre: nombreTip(t),
+    muestraVinculos: t.mostrarvinculo || t.vinculos.length > 0,
+    vinculos: t.vinculos,
+  }));
+
+  const tipificacionesNoContacto = tipificacionesDe('NOC').map((t) => ({ id: t.idtipificacion, nombre: nombreTip(t) }));
+
+  const tipCdSel = tipificacionesContactoDirecto.find((t) => t.id === cdTipificacion);
+  const razonesNoPago = tipCdSel?.razones ?? [];
+  const tipCiSel = tipificacionesContactoIndirecto.find((t) => t.id === ciTipificacion);
+  const vinculosCliente = tipCiSel?.vinculos ?? [];
+
+  // ---------- Gestiones ----------
+
+  const gestionesVista = useMemo(
+    () =>
+      gestiones.map((g) => ({
+        id: g.idgestion,
+        tipo:
+          g.tipo_registro && g.tipo_registro !== 'gestion'
+            ? ETIQUETA_REGISTRO[g.tipo_registro] ?? g.tipo_contacto
+            : NOMBRE_TIPO[g.codtipotipificacion] ?? g.tipo_contacto,
+        tipificacion: g.tipificacion ?? '',
+        telefono: g.telefono ?? '',
+        observacion: g.observacion ?? '',
+        fechaGestion: formatearFechaHora(g.fechagestion),
+        agente: g.agente,
+        destacado: g.destacado && g.tipo_registro === 'gestion',
+      })),
+    [gestiones]
+  );
+
+  const gestionesDestacadas = gestionesVista.filter((g) => g.destacado);
+
+  // ---------- Telefonos ----------
+
+  const telefonosCliente = telefonos.gestionados.map((t) => ({
+    id: t.telefono,
+    telefono: t.telefono,
+    tipoOrigen: (t.origen_contacto ?? 'Asignacion') as 'Asignacion' | 'Search' | 'SBI',
+    cd: t.cd,
+    ci: t.ci,
+    noc: t.noc,
+    inv: t.inv,
+    mejorGestion: { tipo: t.codtipo_mejor ?? '-', fecha: formatearFecha(t.fecha_mejor_gestion ?? '') },
+    ultimaGestion: { tipo: t.codtipo_ultima ?? '-', fecha: formatearFecha(t.fecha_ultima_gestion ?? '') },
+  }));
+
+  const telefonosSinGestion = telefonos.sinGestion.map((t) => ({
+    id: t.telefono,
+    telefono: t.telefono,
+    tipoOrigen: t.origen as 'Asignacion' | 'Search' | 'SBI',
+    fechaCarga: t.fecha_carga,
+  }));
+
+  // ---------- Informacion adicional ----------
+
+  const historialPagos = (ficha?.pagos ?? []).map((p) => ({
+    id: p.idpago,
+    cuenta: p.cuenta ?? '',
+    fecha: formatearFecha(p.fechapago ?? ''),
+    monto: Number(p.montopago ?? 0),
+    moneda: p.moneda ?? undefined,
+  }));
+
+  const cancelaciones = (ficha?.cancelaciones ?? []).map((c) => {
+    // Acuerdo que cerro la cuenta, si lo hay.
+    const cierre = (ficha?.historialAcuerdos ?? []).find(
+      (a) => a.idcuenta === c.idcuenta && ['Cumplido', 'Cancelado'].includes(a.estadoacuerdo)
+    );
+    return {
+      id: c.idcuenta,
+      cuenta: c.cuenta,
+      tipoAcuerdo: cierre?.tipo_tipificacion ?? '-',
+      tipificacion: cierre?.tipificacion ?? '-',
+      estado: cierre?.estadoacuerdo ?? c.motivo,
+    };
+  });
+
+  const retiros = (ficha?.retiros ?? []).map((r) => ({
+    id: r.idretiro,
+    tipoRetiro: r.tipo_retiro,
+    valor: r.valor,
+    fecha: formatearFechaHora(r.fechacreacion),
+    motivo: r.motivo ?? '',
+  }));
+
+  const historialAcuerdos = (ficha?.historialAcuerdos ?? []).map((a) => ({
+    id: a.idacuerdo,
+    cuenta: a.cuenta,
+    tipo: a.tipo_tipificacion,
+    tipificacion: a.tipificacion ?? '',
+    telefono: a.telefono ?? '',
+    montoAcuerdo: Number(a.montonegociado),
+    cantidadCuotas: a.cantidadcuotas,
+    fechaCreacion: formatearFechaHora(a.fechacreacion),
+    agente: a.agente,
+    estado: a.estadoacuerdo as string,
+    vigente: ESTADOS_VIGENTES.includes(a.estadoacuerdo),
+    previo: a.estado_vigente_previo,
+  }));
+
+  const estadosHistorial = Array.from(new Set(historialAcuerdos.map((a) => a.estado)));
+  const puedeReactivar = currentUser?.rol === 'admin' || currentUser?.rol === 'supervisor';
 
   // Función para obtener el color del tipo de gestión
   const getTipoGestionColor = (tipo: string) => {
@@ -708,32 +554,37 @@ export function FichaGestion() {
         return 'bg-blue-100 text-blue-800 border-blue-300';
       case 'Convenio de Pago':
         return 'bg-purple-100 text-purple-800 border-purple-300';
+      case 'Pago de cuota':
+        return 'bg-emerald-100 text-emerald-800 border-emerald-300';
       default:
         return 'bg-gray-100 text-gray-800 border-gray-300';
     }
   };
 
   // Función para obtener el color del estado de acuerdo
-  const getEstadoAcuerdoColor = (estado: string) => {
+  const getEstadoHistorialColor = (estado: string) => {
     switch (estado) {
       case 'Cumplido':
+      case 'Cancelado':
         return 'bg-green-100 text-green-800 border-green-300';
       case 'Incumplido':
+      case 'No Aprobado':
         return 'bg-red-100 text-red-800 border-red-300';
       default:
-        return 'bg-gray-100 text-gray-800 border-gray-300';
+        return getEstadoAcuerdoColor(estado);
     }
   };
 
   // Filtrar gestiones
-  const gestionesFiltradas = gestionesDestacadas.filter((gestion) => {
+  const filtrarGestion = (gestion: (typeof gestionesVista)[number]) => {
     if (filtroTipo && gestion.tipo !== filtroTipo) return false;
     if (filtroTipificacion && !gestion.tipificacion.toLowerCase().includes(filtroTipificacion.toLowerCase())) return false;
     if (filtroTelefono && !gestion.telefono.includes(filtroTelefono)) return false;
     if (filtroFechaGestion && !gestion.fechaGestion.includes(filtroFechaGestion)) return false;
     if (filtroAgente && !gestion.agente.toLowerCase().includes(filtroAgente.toLowerCase())) return false;
     return true;
-  });
+  };
+  const gestionesFiltradas = gestionesDestacadas.filter(filtrarGestion);
 
   // Filtrar historial de acuerdos
   const historialAcuerdosFiltrados = historialAcuerdos.filter((acuerdo) => {
@@ -767,46 +618,56 @@ export function FichaGestion() {
   useEffect(() => {
     setPaginaHistorialAcuerdos(1);
   }, [filtroHaTipo, filtroHaTipificacion, filtroHaFecha, filtroHaAgente, filtroHaEstado]);
-  const [accordionIzquierdo, setAccordionIzquierdo] = useState('contacto');
-  const [tieneCliente, setTieneCliente] = useState(false);
+  const [accordionIzquierdo, setAccordionIzquierdo] = useState('Contacto');
   const [segundos, setSegundos] = useState(0);
-  const [tiempoExcedido, setTiempoExcedido] = useState(false);
-  const [asesor, setAsesor] = useState<{ nombre: string; rol: string; dni: string } | null>(null);
   const [modalEdicionAcuerdoOpen, setModalEdicionAcuerdoOpen] = useState(false);
-  const [acuerdoSeleccionado, setAcuerdoSeleccionado] = useState<AcuerdoVigente | null>(null);
+  const [acuerdoSeleccionado, setAcuerdoSeleccionado] = useState<string | null>(null);
   const [modalNuevoAcuerdoOpen, setModalNuevoAcuerdoOpen] = useState(false);
   const [cuentaSeleccionada, setCuentaSeleccionada] = useState<Cuenta | null>(null);
 
   // Función para abrir el modal de nuevo acuerdo
   const handleNuevoAcuerdo = (cuenta: Cuenta) => {
+    const vigente = ficha?.acuerdosVigentes.find((a) => a.cuenta === cuenta.cuenta);
+    if (vigente) {
+      toast.error(`La cuenta ${cuenta.cuenta} ya tiene un acuerdo vigente (${vigente.estadoacuerdo}); no se puede crear otro`);
+      return;
+    }
+    if (tipificacionesDe('PP').length + tipificacionesDe('CV').length === 0) {
+      toast.error('El producto no tiene tipificaciones de Promesa o Convenio de Pago habilitadas');
+      return;
+    }
     setCuentaSeleccionada(cuenta);
     setModalNuevoAcuerdoOpen(true);
   };
 
   // Función para abrir el modal de edición de acuerdo
   const handleEditarAcuerdo = (acuerdo: AcuerdoVigente) => {
-    setAcuerdoSeleccionado(acuerdo);
+    setAcuerdoSeleccionado(acuerdo.id);
+    setModalSoloLectura(false);
     setModalEdicionAcuerdoOpen(true);
   };
 
-  // Obtener datos del cliente desde sessionStorage
-  const [clienteData, setClienteData] = useState<any>(null);
+  const handleVerAcuerdo = (idacuerdo: string) => {
+    setAcuerdoSeleccionado(idacuerdo);
+    setModalSoloLectura(true);
+    setModalEdicionAcuerdoOpen(true);
+  };
 
-  // Cronómetro de gestión
+  // ---------- Cronómetro de gestión (configurado por producto) ----------
+
+  const tiempoGestion = ficha?.config.tiempo_gestion_seg ?? 180;
+  const alertaGestion = ficha?.config.alerta_seg ?? 60;
+
   useEffect(() => {
+    if (!ficha) return;
     const intervalo = setInterval(() => {
       setSegundos((prev) => prev + 1);
     }, 1000);
-
     return () => clearInterval(intervalo);
-  }, []);
+  }, [ficha !== null]);
 
-  // Verificar tiempo excedido
-  useEffect(() => {
-    if (segundos > 60 && !tiempoExcedido) {
-      setTiempoExcedido(true);
-    }
-  }, [segundos, tiempoExcedido]);
+  const restante = tiempoGestion - segundos;
+  const tiempoExcedido = restante < 0;
 
   // Formatear tiempo
   const formatearTiempo = (totalSegundos: number) => {
@@ -815,9 +676,10 @@ export function FichaGestion() {
     return `${minutos.toString().padStart(2, '0')}:${segundosRestantes.toString().padStart(2, '0')}`;
   };
 
-  // Determinar color del semáforo
+  // Verde mientras sobra tiempo, amarillo en el aviso final y rojo (contando
+  // hacia arriba) cuando se excede el tiempo del producto.
   const getSemaforoColor = () => {
-    if (segundos < 30) {
+    if (restante > alertaGestion) {
       return {
         bg: 'bg-green-50',
         border: 'border-green-300',
@@ -825,13 +687,13 @@ export function FichaGestion() {
         icon: 'text-green-500',
         label: 'Tiempo óptimo',
       };
-    } else if (segundos < 60) {
+    } else if (restante >= 0) {
       return {
         bg: 'bg-yellow-50',
         border: 'border-yellow-300',
         text: 'text-yellow-700',
         icon: 'text-yellow-500',
-        label: 'Tiempo moderado',
+        label: 'Tiempo por agotarse',
       };
     } else {
       return {
@@ -845,236 +707,233 @@ export function FichaGestion() {
   };
 
   const semaforo = getSemaforoColor();
+  const tiempoMostrado = tiempoExcedido ? `+${formatearTiempo(-restante)}` : formatearTiempo(restante);
 
-  useEffect(() => {
-    // Leer datos del cliente desde sessionStorage
-    const clienteStorage = sessionStorage.getItem('clienteGestion');
-    if (clienteStorage) {
-      setClienteData(JSON.parse(clienteStorage));
-      setTieneCliente(true);
+  const asesor = currentUser
+    ? { nombre: currentUser.nombre, rol: currentUser.rol, dni: currentUser.id.slice(0, 8) }
+    : null;
+
+  // ---------- Datos del cliente ----------
+
+  const persona = ficha?.persona;
+  const datosCliente = {
+    tipoDocumento: persona?.tipodocumento || ficha?.cuenta.tipodocumento || '-',
+    identificacion: persona?.identificacion || ficha?.cuenta.identificacion || '',
+    nombre: persona?.nombrecompleto || ficha?.cuenta.nombrecompleto || '',
+  };
+
+  // Datos personales agrupados segun la plantilla (homologacion). Sin
+  // plantilla configurada se muestran los datos basicos del cargue.
+  const gruposDatosPersonales = useMemo(() => {
+    const grupos = new Map<string, { etiqueta: string; valor: string }[]>();
+    const agregar = (grupo: string, etiqueta: string, valor: unknown) => {
+      if (valor === null || valor === undefined || valor === '') return;
+      if (!grupos.has(grupo)) grupos.set(grupo, []);
+      grupos.get(grupo)!.push({ etiqueta, valor: String(valor) });
+    };
+    if (ficha && ficha.datosPersonales.length > 0) {
+      for (const d of ficha.datosPersonales) agregar(d.grupo, d.etiqueta, d.valor);
+    } else if (persona) {
+      agregar('Contacto', 'Correo', persona.correo);
+      agregar('Contacto', 'Fecha Nacimiento', persona.fechanacimiento ? formatearFecha(persona.fechanacimiento) : null);
+      agregar('Contacto', 'Estado Civil', persona.estadocivil);
+      agregar('Ubicacion', 'Direccion', persona.direccion);
+      agregar('Ubicacion', 'Distrito', persona.distrito);
+      agregar('Ubicacion', 'Provincia', persona.provincia);
+      agregar('Ubicacion', 'Departamento', persona.departamento);
+      agregar('Laboral', 'Profesion', persona.profesion);
     }
+    if (!grupos.has('Contacto')) grupos.set('Contacto', []);
+    // Contacto siempre primero: lleva documento, identificacion y nombre.
+    return Array.from(grupos.entries()).sort(([a], [b]) => (a === 'Contacto' ? -1 : b === 'Contacto' ? 1 : 0));
+  }, [ficha, persona]);
 
-    // Leer datos del asesor desde localStorage
-    const asesorStorage = localStorage.getItem('currentUser');
-    if (asesorStorage) {
-      const userData = JSON.parse(asesorStorage);
-      setAsesor({
-        nombre: userData.nombre,
-        rol: userData.rol,
-        dni: userData.id, // Usamos el ID como identificación
+  // Cuentas del deudor en el producto
+  const cuentasCliente: Cuenta[] = (ficha?.cuentasDelDeudor ?? []).map((c) => ({
+    id: c.idcuenta,
+    cuenta: c.cuenta,
+    producto: c.subproducto || c.producto || '',
+    moneda: c.moneda || 'PEN',
+    deudaTotal: Number(c.deudatotal ?? 0),
+    diasMora: c.diasmora ?? 0,
+    fechaCastigo: c.fechacastigo ?? '',
+    interesesGenerados: Number(c.interes ?? 0),
+    fechaUltimoPago: c.fecha_ultimo_pago ?? '',
+    montoUltimoPago: Number(c.monto_ultimo_pago ?? 0),
+    datos: c.datos ?? {},
+  }));
+  const columnasCuenta = ficha?.columnasCuenta ?? [];
+
+  // Campañas de cargues activos, relacionadas por cuenta
+  const campanasCliente: Campana[] = (ficha?.campanas ?? []).map((c) => ({
+    id: c.idcampana,
+    cuenta: c.cuenta ?? '',
+    fechaInicio: c.fecha_inicio ?? '',
+    fechaFin: c.fecha_fin ?? '',
+    porcentajeDescuento: Number(c.porcentaje ?? 0),
+    montoCampana: Number(c.montocampana ?? 0),
+    detalle: c.detalle ?? '',
+    datos: c.datos ?? {},
+  }));
+  const columnasCampana = ficha?.columnasCampana ?? [];
+
+  // Acuerdos vigentes (incluye pre-acuerdos pendientes de aprobacion)
+  const acuerdosVigentes: AcuerdoVigente[] = (ficha?.acuerdosVigentes ?? []).map((a) => ({
+    id: a.idacuerdo,
+    producto: a.cuenta,
+    moneda: a.moneda || 'PEN',
+    montoTotal: Number(a.montonegociado),
+    cuotas: a.cuotas_total || a.cantidadcuotas,
+    cuotasPagadas: a.cuotas_pagadas,
+    cuotasVencidas: a.cuotas_vencidas,
+    proximaCuota: a.proxima_cuota ?? '',
+    estado: a.estadoacuerdo,
+    tipo: a.tipo,
+    tipificacion: a.tipificacion ?? a.tipo_tipificacion,
+    fechaCreacion: formatearFechaHora(a.fechacreacion),
+  }));
+
+  // Campaña de la cuenta elegida para el Nuevo Acuerdo
+  const campanaSeleccionada = campanasCliente.find((c) => c.cuenta === cuentaSeleccionada?.cuenta);
+
+  // ---------- Registro de gestiones ----------
+
+  const soloDigitos = (v: string) => v.replace(/\D/g, '').slice(0, 9);
+
+  const guardarGestion = async (tipo: TipoFormulario) => {
+    const datos = {
+      CD: { telefono: cdTelefono, idtipificacion: cdTipificacion, comentario: cdComentario },
+      CI: { telefono: ciTelefono, idtipificacion: ciTipificacion, comentario: ciComentario },
+      NOC: { telefono: ncTelefono, idtipificacion: ncTipificacion, comentario: ncComentario },
+    }[tipo];
+
+    if (!/^\d{9}$/.test(datos.telefono)) {
+      toast.error('El teléfono debe tener exactamente 9 dígitos numéricos');
+      return;
+    }
+    if (!datos.idtipificacion) {
+      toast.error('Seleccione una tipificación');
+      return;
+    }
+    if (tipo === 'CD' && tipCdSel?.muestraRazones && !cdRazonNoPago) {
+      toast.error('Seleccione la razón de no pago');
+      return;
+    }
+    if (tipo === 'CI' && tipCiSel?.muestraVinculos && !ciVinculoCliente) {
+      toast.error('Seleccione el vínculo del relacionado con el cliente');
+      return;
+    }
+    if (!datos.comentario.trim()) {
+      toast.error('Ingrese un comentario');
+      return;
+    }
+    if (!idcuenta) return;
+
+    setGuardandoGestion(true);
+    try {
+      const origen = telefonos.gestionados.find((t) => t.telefono === datos.telefono)?.origen_contacto;
+      await createGestion({
+        idcuenta,
+        idtipificacion: datos.idtipificacion,
+        telefono: datos.telefono,
+        observacion: datos.comentario.trim(),
+        origen_contacto: (origen as 'Asignacion' | 'Search' | 'SBI' | null) ?? 'Asignacion',
+        idrazonnopago: tipo === 'CD' ? cdRazonNoPago || null : null,
+        idvinculo: tipo === 'CI' ? ciVinculoCliente || null : null,
+        agenda: tipo !== 'NOC' ? agendaPendiente : null,
       });
+      toast.success(
+        agendaPendiente && tipo !== 'NOC'
+          ? 'Gestión y agendamiento registrados correctamente'
+          : 'Gestión registrada correctamente'
+      );
+      limpiarFormularios();
+      await recargar();
+      setDialogoContinuar(true);
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo registrar la gestión'));
+    } finally {
+      setGuardandoGestion(false);
     }
-
-    // Escuchar señal de cierre desde otra pestaña
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'cerrarFichaAnterior') {
-        // Limpiar sessionStorage
-        sessionStorage.removeItem('fichaGestionAbierta');
-        sessionStorage.removeItem('clienteGestion');
-        sessionStorage.removeItem('clienteGestionId');
-        localStorage.removeItem('fichaHeartbeat');
-        // Cerrar esta pestaña
-        window.close();
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-
-    // Heartbeat: actualizar timestamp cada segundo para indicar que la ficha está viva
-    const heartbeatInterval = setInterval(() => {
-      localStorage.setItem('fichaHeartbeat', Date.now().toString());
-    }, 1000);
-
-    // Limpiar todo cuando se cierra la pestaña/ventana
-    const handleBeforeUnload = () => {
-      sessionStorage.removeItem('fichaGestionAbierta');
-      sessionStorage.removeItem('clienteGestion');
-      sessionStorage.removeItem('clienteGestionId');
-      localStorage.removeItem('fichaHeartbeat');
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-
-    return () => {
-      clearInterval(heartbeatInterval);
-      window.removeEventListener('storage', handleStorageChange);
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      // Limpiar al desmontar
-      localStorage.removeItem('fichaHeartbeat');
-    };
-  }, []);
-
-  // Datos del cliente (usar datos de la navegación o datos por defecto)
-  const datosCliente: DatosPersonales = {
-    tipoDocumento: clienteData?.tipoDocumento || datosClienteDefault.tipoDocumento,
-    identificacion: clienteData?.identificacion || datosClienteDefault.identificacion,
-    nombre: clienteData?.nombreCliente || datosClienteDefault.nombre,
-    fechaNacimiento: clienteData?.fechaNacimiento || datosClienteDefault.fechaNacimiento,
-    estadoCivil: clienteData?.estadoCivil || datosClienteDefault.estadoCivil,
-    telefono: clienteData?.telefono || datosClienteDefault.telefono,
-    telefonoAlternativo: clienteData?.telefonoAlternativo || datosClienteDefault.telefonoAlternativo,
-    email: clienteData?.email || datosClienteDefault.email,
-    direccion: clienteData?.direccion || datosClienteDefault.direccion,
-    ciudad: clienteData?.ciudad || datosClienteDefault.ciudad,
-    departamento: clienteData?.departamento || datosClienteDefault.departamento,
-    empresa: clienteData?.empresa || datosClienteDefault.empresa,
-    cargo: clienteData?.cargo || datosClienteDefault.cargo,
   };
 
-  // Convertir deudas del cliente a formato de cuentas (cuentas únicas e incrementales)
-  const cuentasCliente: Cuenta[] = clienteData?.deudas?.map((deuda: any, index: number) => ({
-    id: String(index + 1),
-    cuenta: `CTA-${String(index + 1).padStart(6, '0')}`,
-    producto: deuda.producto || 'Préstamo Personal',
-    moneda: deuda.moneda || 'PEN',
-    deudaTotal: deuda.deuda || 0,
-    diasMora: deuda.diasMora || 45,
-    fechaCastigo: deuda.fechaCastigo || '2026-01-15',
-    interesesGenerados: deuda.interesesGenerados || Math.floor(deuda.deuda * 0.15),
-    fechaUltimoPago: deuda.fechaUltimoPago || '2025-12-01',
-    montoUltimoPago: deuda.montoUltimoPago || 500,
-  })) || [
-    {
-      id: '1',
-      cuenta: 'CTA-000001',
-      producto: 'Préstamo Personal',
-      moneda: 'PEN',
-      deudaTotal: 15000,
-      diasMora: 45,
-      fechaCastigo: '2026-01-15',
-      interesesGenerados: 2250,
-      fechaUltimoPago: '2025-12-01',
-      montoUltimoPago: 500,
-    },
-    {
-      id: '2',
-      cuenta: 'CTA-000002',
-      producto: 'Tarjeta de Crédito',
-      moneda: 'PEN',
-      deudaTotal: 8500,
-      diasMora: 30,
-      fechaCastigo: '2026-02-01',
-      interesesGenerados: 1275,
-      fechaUltimoPago: '2025-11-15',
-      montoUltimoPago: 300,
-    },
-    {
-      id: '3',
-      cuenta: 'CTA-000003',
-      producto: 'Préstamo Vehicular',
-      moneda: 'USD',
-      deudaTotal: 25000,
-      diasMora: 120,
-      fechaCastigo: '2025-10-01',
-      interesesGenerados: 3750,
-      fechaUltimoPago: '2025-09-01',
-      montoUltimoPago: 1200,
-    },
-  ];
+  const limpiarAgendamiento = () => {
+    setAgFecha('');
+    setAgHora('');
+    setAgMotivo('seguimiento');
+    setAgObservacion('');
+  };
 
-  // Campañas de descuento relacionadas a las cuentas del cliente (cada cuenta única)
-  const campanasCliente: Campana[] = clienteData?.campanas?.map((campana: any, index: number) => ({
-    id: String(index + 1),
-    cuenta: cuentasCliente[index]?.cuenta || campana.cuenta,
-    fechaInicio: campana.fechaInicio || '2026-04-01',
-    fechaFin: campana.fechaFin || '2026-04-30',
-    porcentajeDescuento: campana.porcentajeDescuento || 15,
-    montoCampana: campana.montoCampana || 0,
-    detalle: campana.detalle || 'Descuento por pronto pago',
-  })) || [
-    cuentasCliente[0] && {
-      id: '1',
-      cuenta: cuentasCliente[0].cuenta,
-      fechaInicio: '2026-04-01',
-      fechaFin: '2026-04-30',
-      porcentajeDescuento: 15,
-      montoCampana: Math.floor(cuentasCliente[0].interesesGenerados * 0.15),
-      detalle: 'Campaña de descuento por pronto pago - 15% sobre intereses',
-    },
-    cuentasCliente[1] && {
-      id: '2',
-      cuenta: cuentasCliente[1].cuenta,
-      fechaInicio: '2026-04-05',
-      fechaFin: '2026-05-15',
-      porcentajeDescuento: 20,
-      montoCampana: Math.floor(cuentasCliente[1].interesesGenerados * 0.20),
-      detalle: 'Campaña de regularización - 20% de descuento sobre capital',
-    },
-    cuentasCliente[2] && {
-      id: '3',
-      cuenta: cuentasCliente[2].cuenta,
-      fechaInicio: '2026-03-15',
-      fechaFin: '2026-06-30',
-      porcentajeDescuento: 25,
-      montoCampana: Math.floor(cuentasCliente[2].interesesGenerados * 0.25),
-      detalle: 'Campaña especial de castigo - 25% de descuento condonación',
-    },
-  ].filter(Boolean) as Campana[];
+  /** Deja listo el agendamiento; se registra junto con la gestión. */
+  const prepararAgendamiento = (cerrar: () => void) => {
+    if (!agFecha || !agHora) {
+      toast.error('Complete fecha y hora');
+      return;
+    }
+    const ahora = new Date();
+    if (new Date(`${agFecha}T${agHora}`) <= ahora) {
+      toast.error('El agendamiento debe ser en una fecha y hora futura');
+      return;
+    }
+    setAgendaPendiente({ fechaagenda: agFecha, horaagenda: agHora, motivo: agMotivo, observacion: agObservacion.trim() });
+    toast.success(`Agendamiento para el ${formatearFecha(agFecha)} ${agHora}: se registrará al guardar la gestión`);
+    cerrar();
+    limpiarAgendamiento();
+  };
 
-  // Convertir acuerdos del cliente a formato de acuerdos vigentes
-  const acuerdosVigentes: AcuerdoVigente[] = clienteData?.acuerdos?.map((acuerdo: any, index: number) => ({
-    id: String(index + 1),
-    producto: acuerdo.cuenta,
-    montoTotal: acuerdo.montoNegociado,
-    cuotas: acuerdo.cuotas,
-    cuotasPagadas: Math.floor(acuerdo.cuotas * 0.3),
-    cuotasVencidas: Math.floor(acuerdo.cuotas * 0.1),
-    proximaCuota: '2026-04-15',
-    estado: 'Aprobado' as const,
-    tipificacion: 'Acuerdo de Pago',
-    fechaCreacion: '2026-03-15 10:30',
-  })) || [
-    {
-      id: '1',
-      producto: 'CTA-000001',
-      montoTotal: 6000,
-      cuotas: 4,
-      cuotasPagadas: 2,
-      cuotasVencidas: 1,
-      proximaCuota: '2026-04-15',
-      estado: 'Aprobado',
-      tipificacion: 'Acuerdo de Pago',
-      fechaCreacion: '2026-03-15 10:30',
-    },
-    {
-      id: '2',
-      producto: 'CTA-000002',
-      montoTotal: 2400,
-      cuotas: 3,
-      cuotasPagadas: 1,
-      cuotasVencidas: 1,
-      proximaCuota: '2026-04-20',
-      estado: 'Aprobado por Excepcion',
-      tipificacion: 'Refinanciación',
-      fechaCreacion: '2026-02-20 14:15',
-    },
-  ];
+  const confirmarReactivacion = async () => {
+    if (!acuerdoReactivar) return;
+    if (!comentarioReactivar.trim()) {
+      toast.error('El comentario es obligatorio para reactivar el acuerdo');
+      return;
+    }
+    try {
+      const reactivado = await reactivarAcuerdo(acuerdoReactivar.id, comentarioReactivar.trim());
+      toast.success(`Acuerdo reactivado en estado ${reactivado.estadoacuerdo}`);
+      setAcuerdoReactivar(null);
+      setComentarioReactivar('');
+      await recargar();
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo reactivar el acuerdo'));
+    }
+  };
 
-  const handleCerrarFicha = () => {
-    // Limpiar sessionStorage para permitir abrir otra ficha
-    sessionStorage.removeItem('fichaGestionAbierta');
-    sessionStorage.removeItem('clienteGestion');
-    sessionStorage.removeItem('clienteGestionId');
-    // Intentar cerrar la pestaña
+  const handleCerrarFicha = async () => {
+    if (idcuenta && !fichaLiberada.current) {
+      fichaLiberada.current = true;
+      await liberarBloqueoFicha(idcuenta).catch(() => undefined);
+    }
+    limpiarSesionFicha();
+    // Intentar cerrar la pestaña; si el navegador no lo permite, volver a Clientes
     window.close();
-    // Si no se pudo cerrar (algunos navegadores lo bloquean), mostrar mensaje
-    setTimeout(() => {
-      alert('Ficha cerrada. Puede cerrar esta pestaña manualmente.');
-    }, 100);
+    setTimeout(() => navigate('/clientes'), 150);
   };
 
-  // Si no hay cliente, mostrar mensaje
-  if (!tieneCliente && !clienteData) {
+  if (cargando) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center">
+        <div className="flex items-center gap-2 text-slate-600 text-sm">
+          <Clock className="w-4 h-4 animate-spin" />
+          Cargando ficha de gestión...
+        </div>
+      </div>
+    );
+  }
+
+  // Si no hay cliente, o la ficha no se pudo abrir, mostrar mensaje
+  if (!idcuenta || errorCarga || !ficha) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center">
         <Card className="max-w-md mx-4 shadow-lg">
           <CardContent className="pt-6 text-center">
             <AlertCircle className="w-16 h-16 text-amber-500 mx-auto mb-4" />
-            <h2 className="text-xl font-semibold text-slate-800 mb-2">No hay cliente seleccionado</h2>
+            <h2 className="text-xl font-semibold text-slate-800 mb-2">
+              {errorCarga ? 'No se pudo abrir la ficha' : 'No hay cliente seleccionado'}
+            </h2>
             <p className="text-slate-600 mb-4">
-              Debe seleccionar un cliente desde el módulo de Clientes para ver su ficha de gestión.
+              {errorCarga ?? 'Debe seleccionar un cliente desde el módulo de Clientes para ver su ficha de gestión.'}
             </p>
-            <Button onClick={() => navigate('/clientes')}>
+            <Button onClick={() => { limpiarSesionFicha(); navigate('/clientes'); }}>
               Ir a Clientes
             </Button>
           </CardContent>
@@ -1112,7 +971,7 @@ export function FichaGestion() {
             {/* Cronómetro de gestión */}
             <div className={`flex items-center gap-2 px-3 py-1 rounded-lg border ${semaforo.bg} ${semaforo.border} ${semaforo.text} transition-all duration-300`}>
               <div className={`flex items-center gap-1.5 ${tiempoExcedido ? 'animate-pulse' : ''}`}>
-                {segundos >= 60 ? (
+                {tiempoExcedido ? (
                   <AlertTriangle className={`w-4 h-4 ${semaforo.icon}`} />
                 ) : (
                   <Clock className={`w-4 h-4 ${semaforo.icon}`} />
@@ -1120,7 +979,7 @@ export function FichaGestion() {
                 <div className="flex flex-col">
                   <span className="text-[10px] font-medium opacity-75">Tiempo de gestión</span>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-bold font-mono">{formatearTiempo(segundos)}</span>
+                    <span className="text-sm font-bold font-mono">{tiempoMostrado}</span>
                     <span className="text-[10px] font-medium">{semaforo.label}</span>
                   </div>
                 </div>
@@ -1169,160 +1028,81 @@ export function FichaGestion() {
                   collapsible
                   className="w-full"
                 >
-                  {/* Contacto */}
-                  <AccordionItem value="contacto" className="border-b border-slate-200">
-                    <AccordionTrigger className="px-2 py-1.5 hover:no-underline hover:bg-slate-50 data-[state=open]:bg-indigo-50">
-                      <div className="flex items-center gap-1.5">
-                        <div className="w-5 h-5 rounded bg-green-100 flex items-center justify-center">
-                          <Phone className="w-3 h-3 text-green-600" />
-                        </div>
-                        <span className="text-sm font-semibold text-slate-700">Contacto</span>
-                      </div>
-                    </AccordionTrigger>
-                    <AccordionContent className="px-2 pb-2">
-                      <div className="space-y-2">
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-indigo-50 flex items-center justify-center">
-                            <CreditCard className="w-3 h-3 text-indigo-600" />
+                  {gruposDatosPersonales.map(([grupo, campos], gi) => {
+                    const estilo = estiloGrupo(grupo);
+                    const Icono = estilo.icono;
+                    return (
+                      <AccordionItem
+                        key={grupo}
+                        value={grupo}
+                        className={gi === gruposDatosPersonales.length - 1 ? 'border-b-0' : 'border-b border-slate-200'}
+                      >
+                        <AccordionTrigger className={`px-2 py-1.5 hover:no-underline hover:bg-slate-50 ${estilo.abierto}`}>
+                          <div className="flex items-center gap-1.5">
+                            <div className={`w-5 h-5 rounded ${estilo.caja} flex items-center justify-center`}>
+                              <Icono className={`w-3 h-3 ${estilo.texto}`} />
+                            </div>
+                            <span className="text-sm font-semibold text-slate-700">{grupo}</span>
                           </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Tipo Documento</p>
-                            <p className="text-xs font-medium text-slate-800">{datosCliente.tipoDocumento}</p>
+                        </AccordionTrigger>
+                        <AccordionContent className="px-2 pb-2">
+                          <div className="space-y-2">
+                            {grupo === 'Contacto' && (
+                              <>
+                              <div className="flex items-start gap-2">
+                                <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-indigo-50 flex items-center justify-center">
+                                  <CreditCard className="w-3 h-3 text-indigo-600" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Tipo Documento</p>
+                                  <p className="text-xs font-medium text-slate-800 truncate">{datosCliente.tipoDocumento}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-start gap-2">
+                                <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-indigo-50 flex items-center justify-center">
+                                  <CreditCard className="w-3 h-3 text-indigo-600" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Identificacion</p>
+                                  <p className="text-xs font-medium text-slate-800 truncate">{datosCliente.identificacion}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-start gap-2">
+                                <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-blue-50 flex items-center justify-center">
+                                  <User className="w-3 h-3 text-blue-600" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Nombre</p>
+                                  <p className="text-xs font-medium text-slate-800 truncate">{datosCliente.nombre}</p>
+                                </div>
+                              </div>
+                              </>
+                            )}
+                            {campos.map((campo) => (
+                              <div key={campo.etiqueta} className="flex items-start gap-2">
+                                <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-slate-50 flex items-center justify-center">
+                                  {/^correo|e-?mail/i.test(campo.etiqueta) ? (
+                                    <Mail className="w-3 h-3 text-cyan-600" />
+                                  ) : /fecha/i.test(campo.etiqueta) ? (
+                                    <Calendar className="w-3 h-3 text-purple-600" />
+                                  ) : (
+                                    <Icono className={`w-3 h-3 ${estilo.texto}`} />
+                                  )}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">{campo.etiqueta}</p>
+                                  <p className="text-xs font-medium text-slate-800 break-words">{campo.valor}</p>
+                                </div>
+                              </div>
+                            ))}
+                            {campos.length === 0 && grupo !== 'Contacto' && (
+                              <p className="text-[10px] text-slate-400 italic">Sin datos registrados</p>
+                            )}
                           </div>
-                        </div>
-
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-indigo-50 flex items-center justify-center">
-                            <CreditCard className="w-3 h-3 text-indigo-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Identificacion</p>
-                            <p className="text-xs font-medium text-slate-800 truncate">{datosCliente.identificacion}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-blue-50 flex items-center justify-center">
-                            <User className="w-3 h-3 text-blue-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Nombre</p>
-                            <p className="text-xs font-medium text-slate-800 truncate">{datosCliente.nombre}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-purple-50 flex items-center justify-center">
-                            <Calendar className="w-3 h-3 text-purple-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Fecha Nacimiento</p>
-                            <p className="text-xs font-medium text-slate-800">{datosCliente.fechaNacimiento}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-pink-50 flex items-center justify-center">
-                            <User className="w-3 h-3 text-pink-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Estado Civil</p>
-                            <p className="text-xs font-medium text-slate-800">{datosCliente.estadoCivil}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-cyan-50 flex items-center justify-center">
-                            <Mail className="w-3 h-3 text-cyan-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Correo</p>
-                            <p className="text-xs font-medium text-slate-800 truncate">{datosCliente.email}</p>
-                          </div>
-                        </div>
-                      </div>
-                    </AccordionContent>
-                  </AccordionItem>
-
-                  {/* Ubicación */}
-                  <AccordionItem value="ubicacion" className="border-b border-slate-200">
-                    <AccordionTrigger className="px-2 py-1.5 hover:no-underline hover:bg-slate-50 data-[state=open]:bg-amber-50">
-                      <div className="flex items-center gap-1.5">
-                        <div className="w-5 h-5 rounded bg-amber-100 flex items-center justify-center">
-                          <MapPin className="w-3 h-3 text-amber-600" />
-                        </div>
-                        <span className="text-sm font-semibold text-slate-700">Ubicacion</span>
-                      </div>
-                    </AccordionTrigger>
-                    <AccordionContent className="px-2 pb-2">
-                      <div className="space-y-2">
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-rose-50 flex items-center justify-center">
-                            <MapPin className="w-3 h-3 text-rose-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Direccion</p>
-                            <p className="text-xs font-medium text-slate-800">{datosCliente.direccion}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-amber-50 flex items-center justify-center">
-                            <Building2 className="w-3 h-3 text-amber-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Ciudad</p>
-                            <p className="text-xs font-medium text-slate-800">{datosCliente.ciudad}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-teal-50 flex items-center justify-center">
-                            <MapPin className="w-3 h-3 text-teal-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Departamento</p>
-                            <p className="text-xs font-medium text-slate-800">{datosCliente.departamento}</p>
-                          </div>
-                        </div>
-                      </div>
-                    </AccordionContent>
-                  </AccordionItem>
-
-                  {/* Laboral */}
-                  <AccordionItem value="laboral" className="border-b-0">
-                    <AccordionTrigger className="px-2 py-1.5 hover:no-underline hover:bg-slate-50 data-[state=open]:bg-cyan-50">
-                      <div className="flex items-center gap-1.5">
-                        <div className="w-5 h-5 rounded bg-cyan-100 flex items-center justify-center">
-                          <Briefcase className="w-3 h-3 text-cyan-600" />
-                        </div>
-                        <span className="text-sm font-semibold text-slate-700">Laboral</span>
-                      </div>
-                    </AccordionTrigger>
-                    <AccordionContent className="px-2 pb-2">
-                      <div className="space-y-2">
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-cyan-50 flex items-center justify-center">
-                            <Briefcase className="w-3 h-3 text-cyan-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Empresa</p>
-                            <p className="text-xs font-medium text-slate-800">{datosCliente.empresa}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-violet-50 flex items-center justify-center">
-                            <Briefcase className="w-3 h-3 text-violet-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-wide">Cargo</p>
-                            <p className="text-xs font-medium text-slate-800">{datosCliente.cargo}</p>
-                          </div>
-                        </div>
-                      </div>
-                    </AccordionContent>
-                  </AccordionItem>
+                        </AccordionContent>
+                      </AccordionItem>
+                    );
+                  })}
                 </Accordion>
               </CardContent>
             </Card>
@@ -1343,38 +1123,56 @@ export function FichaGestion() {
                   <Table>
                     <TableHeader>
                       <TableRow className="bg-gray-200">
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Cuenta</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Producto</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Moneda</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Deuda Total</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Dias Mora</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">F. Castigo</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Intereses</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">F. Ult. Pago</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">M. Ult. Pago</TableHead>
+                        {columnasCuenta.length > 0 ? (
+                          columnasCuenta.map((col) => (
+                            <TableHead key={col.campo} className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">{col.etiqueta}</TableHead>
+                          ))
+                        ) : (
+                          <>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Cuenta</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Producto</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Moneda</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Deuda Total</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Dias Mora</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">F. Castigo</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Intereses</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">F. Ult. Pago</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">M. Ult. Pago</TableHead>
+                          </>
+                        )}
                         <TableHead className="font-semibold text-slate-700 text-sm border border-slate-300 text-center w-12">Accion</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {cuentasCliente.map((cuenta, index) => (
                         <TableRow key={cuenta.id} className={`${index % 2 === 0 ? 'bg-white' : 'bg-gray-100'} hover:bg-gray-200 transition-colors`}>
-                          <TableCell className="text-xs font-mono border border-slate-300 text-right">{cuenta.cuenta}</TableCell>
-                          <TableCell className="text-xs font-medium border border-slate-300 text-right">{cuenta.producto}</TableCell>
-                          <TableCell className="text-xs border border-slate-300 text-right">{cuenta.moneda}</TableCell>
-                          <TableCell className="text-xs text-right font-semibold text-slate-800 border border-slate-300">
-                            {formatearMoneda(cuenta.deudaTotal)}
-                          </TableCell>
-                          <TableCell className="text-xs text-right border border-slate-300">
-                            <span className="text-red-600 font-semibold">{cuenta.diasMora}</span>
-                          </TableCell>
-                          <TableCell className="text-xs border border-slate-300 text-right">{formatearFecha(cuenta.fechaCastigo)}</TableCell>
-                          <TableCell className="text-xs text-right font-semibold text-orange-600 border border-slate-300">
-                            {formatearMoneda(cuenta.interesesGenerados)}
-                          </TableCell>
-                          <TableCell className="text-xs border border-slate-300 text-right">{formatearFecha(cuenta.fechaUltimoPago)}</TableCell>
-                          <TableCell className="text-xs text-right font-semibold text-green-600 border border-slate-300">
-                            {formatearMoneda(cuenta.montoUltimoPago)}
-                          </TableCell>
+                          {columnasCuenta.length > 0 ? (
+                            columnasCuenta.map((col) => (
+                              <TableCell key={col.campo} className="text-xs border border-slate-300 text-right">
+                                {valorColumna(col, { cuenta: cuenta.cuenta, ...cuenta.datos }, cuenta.moneda)}
+                              </TableCell>
+                            ))
+                          ) : (
+                            <>
+                              <TableCell className="text-xs font-mono border border-slate-300 text-right">{cuenta.cuenta}</TableCell>
+                              <TableCell className="text-xs font-medium border border-slate-300 text-right">{cuenta.producto}</TableCell>
+                              <TableCell className="text-xs border border-slate-300 text-right">{cuenta.moneda}</TableCell>
+                              <TableCell className="text-xs text-right font-semibold text-slate-800 border border-slate-300">
+                                {formatearMoneda(cuenta.deudaTotal, cuenta.moneda)}
+                              </TableCell>
+                              <TableCell className="text-xs text-right border border-slate-300">
+                                <span className="text-red-600 font-semibold">{cuenta.diasMora}</span>
+                              </TableCell>
+                              <TableCell className="text-xs border border-slate-300 text-right">{formatearFecha(cuenta.fechaCastigo)}</TableCell>
+                              <TableCell className="text-xs text-right font-semibold text-orange-600 border border-slate-300">
+                                {formatearMoneda(cuenta.interesesGenerados, cuenta.moneda)}
+                              </TableCell>
+                              <TableCell className="text-xs border border-slate-300 text-right">{formatearFecha(cuenta.fechaUltimoPago)}</TableCell>
+                              <TableCell className="text-xs text-right font-semibold text-green-600 border border-slate-300">
+                                {formatearMoneda(cuenta.montoUltimoPago, cuenta.moneda)}
+                              </TableCell>
+                            </>
+                          )}
                           <TableCell className="border border-slate-300 text-center">
                             <Button
                               variant="ghost"
@@ -1407,35 +1205,53 @@ export function FichaGestion() {
                   <Table>
                     <TableHeader>
                       <TableRow className="bg-gray-200">
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Cuenta</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Fecha Inicio</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Fecha Fin</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">% Descuento</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Monto Campaña</TableHead>
-                        <TableHead className="font-semibold text-slate-700 text-sm border border-slate-300 text-center">Detalle</TableHead>
+                        {columnasCampana.length > 0 ? (
+                          columnasCampana.map((col) => (
+                            <TableHead key={col.campo} className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">{col.etiqueta}</TableHead>
+                          ))
+                        ) : (
+                          <>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Cuenta</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Fecha Inicio</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Fecha Fin</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">% Descuento</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-slate-300 text-center">Monto Campaña</TableHead>
+                            <TableHead className="font-semibold text-slate-700 text-sm border border-slate-300 text-center">Detalle</TableHead>
+                          </>
+                        )}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {campanasCliente.length > 0 ? (
                         campanasCliente.map((campana, index) => (
                           <TableRow key={campana.id} className={`${index % 2 === 0 ? 'bg-white' : 'bg-gray-100'} hover:bg-gray-200 transition-colors`}>
-                            <TableCell className="text-xs font-mono border border-slate-300 text-right">{campana.cuenta}</TableCell>
-                            <TableCell className="text-xs border border-slate-300 text-center">{formatearFecha(campana.fechaInicio)}</TableCell>
-                            <TableCell className="text-xs border border-slate-300 text-center">{formatearFecha(campana.fechaFin)}</TableCell>
-                            <TableCell className="text-xs text-center font-semibold text-amber-600 border border-slate-300">
-                              {campana.porcentajeDescuento}%
-                            </TableCell>
-                            <TableCell className="text-xs text-right font-semibold text-green-600 border border-slate-300">
-                              {formatearMoneda(campana.montoCampana)}
-                            </TableCell>
-                            <TableCell className="text-xs border border-slate-300">
-                              <span className="text-slate-700">{campana.detalle}</span>
-                            </TableCell>
+                            {columnasCampana.length > 0 ? (
+                              columnasCampana.map((col) => (
+                                <TableCell key={col.campo} className="text-xs border border-slate-300 text-center">
+                                  {valorColumna(col, campana.datos)}
+                                </TableCell>
+                              ))
+                            ) : (
+                              <>
+                                <TableCell className="text-xs font-mono border border-slate-300 text-right">{campana.cuenta}</TableCell>
+                                <TableCell className="text-xs border border-slate-300 text-center">{formatearFecha(campana.fechaInicio)}</TableCell>
+                                <TableCell className="text-xs border border-slate-300 text-center">{formatearFecha(campana.fechaFin)}</TableCell>
+                                <TableCell className="text-xs text-center font-semibold text-amber-600 border border-slate-300">
+                                  {campana.porcentajeDescuento}%
+                                </TableCell>
+                                <TableCell className="text-xs text-right font-semibold text-green-600 border border-slate-300">
+                                  {formatearMoneda(campana.montoCampana)}
+                                </TableCell>
+                                <TableCell className="text-xs border border-slate-300">
+                                  <span className="text-slate-700">{campana.detalle}</span>
+                                </TableCell>
+                              </>
+                            )}
                           </TableRow>
                         ))
                       ) : (
                         <TableRow>
-                          <TableCell colSpan={6} className="text-center text-slate-500 py-4 border border-slate-300">
+                          <TableCell colSpan={Math.max(columnasCampana.length, 6)} className="text-center text-slate-500 py-4 border border-slate-300">
                             No hay campañas activas para este cliente
                           </TableCell>
                         </TableRow>
@@ -1490,14 +1306,14 @@ export function FichaGestion() {
                                 <Pencil className="w-3 h-3" />
                               </Button>
                             </div>
-                            <p className="text-sm font-bold text-green-600">{formatearMoneda(acuerdo.montoTotal)}</p>
+                            <p className="text-sm font-bold text-green-600">{formatearMoneda(acuerdo.montoTotal, acuerdo.moneda)}</p>
                             <div className="flex items-center justify-end gap-1 mt-0.5">
                               <p className="text-[10px] text-slate-500">Estado:</p>
                               <Badge
                                 variant="outline"
                                 className={`text-[10px] ${getEstadoAcuerdoColor(acuerdo.estado)}`}
                               >
-                                {acuerdo.estado}
+                                {acuerdo.tipo === 'pre-acuerdo' ? `Pre-acuerdo · ${acuerdo.estado}` : acuerdo.estado}
                               </Badge>
                             </div>
                           </div>
@@ -1624,7 +1440,6 @@ export function FichaGestion() {
                                 <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-sky-500 text-center py-1">Observación</TableHead>
                                 <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-sky-500 text-center min-w-[130px] py-1">Fecha Gestión</TableHead>
                                 <TableHead className="font-semibold text-slate-700 text-sm whitespace-nowrap border border-sky-500 text-center min-w-[130px] py-1">Agente</TableHead>
-                                <TableHead className="font-semibold text-slate-700 text-sm border border-sky-500 text-center w-12 py-1">Acción</TableHead>
                               </TableRow>
                               {/* Fila de filtros */}
                               <TableRow className="bg-slate-50">
@@ -1676,13 +1491,12 @@ export function FichaGestion() {
                                     className="h-6 text-xs"
                                   />
                                 </TableCell>
-                                <TableCell className="p-0.5"></TableCell>
                               </TableRow>
                             </TableHeader>
                             <TableBody>
                               {gestionesPaginadas.length === 0 ? (
                                 <TableRow>
-                                  <TableCell colSpan={8} className="text-center py-4 text-slate-500 text-xs">
+                                  <TableCell colSpan={7} className="text-center py-4 text-slate-500 text-xs">
                                     No hay gestiones destacadas
                                   </TableCell>
                                 </TableRow>
@@ -1699,19 +1513,18 @@ export function FichaGestion() {
                                     </TableCell>
                                     <TableCell className="text-xs border border-slate-300 text-center py-1">{gestion.tipificacion}</TableCell>
                                     <TableCell className="text-xs font-mono border border-slate-300 text-center py-1">{gestion.telefono}</TableCell>
-                                    <TableCell className="text-xs border border-slate-300 py-1">{gestion.observacion}</TableCell>
+                                    <TableCell className="text-xs border border-slate-300 py-1 max-w-[280px]">
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <span className="block truncate cursor-help">{gestion.observacion}</span>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-sm whitespace-pre-wrap text-xs">
+                                          {gestion.observacion}
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TableCell>
                                     <TableCell className="text-xs border border-slate-300 text-center py-1">{gestion.fechaGestion}</TableCell>
                                     <TableCell className="text-xs border border-slate-300 text-center py-1">{gestion.agente}</TableCell>
-                                    <TableCell className="border border-slate-300 text-center py-1">
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-6 w-6 p-0 hover:bg-indigo-50 hover:text-indigo-600"
-                                        title="Ver detalle"
-                                      >
-                                        <FileText className="w-3.5 h-3.5" />
-                                      </Button>
-                                    </TableCell>
                                   </TableRow>
                                 ))
                               )}
@@ -1819,8 +1632,9 @@ export function FichaGestion() {
                                     className="w-full h-6 text-xs border border-slate-300 rounded px-1 bg-white"
                                   >
                                     <option value="">Todos</option>
-                                    <option value="Cumplido">Cumplido</option>
-                                    <option value="Incumplido">Incumplido</option>
+                                    {estadosHistorial.map((estado) => (
+                                      <option key={estado} value={estado}>{estado}</option>
+                                    ))}
                                   </select>
                                 </TableCell>
                                 <TableCell className="border border-slate-300 p-0.5"></TableCell>
@@ -1852,19 +1666,36 @@ export function FichaGestion() {
                                     <TableCell className="text-xs border border-slate-300 text-center py-1">{acuerdo.fechaCreacion}</TableCell>
                                     <TableCell className="text-xs border border-slate-300 text-center py-1">{acuerdo.agente}</TableCell>
                                     <TableCell className="text-xs border border-slate-300 text-center py-1">
-                                      <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${getEstadoAcuerdoColor(acuerdo.estado)}`}>
+                                      <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${getEstadoHistorialColor(acuerdo.estado)}`}>
                                         {acuerdo.estado}
                                       </span>
                                     </TableCell>
                                     <TableCell className="border border-slate-300 text-center py-1">
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-6 w-6 p-0 hover:bg-indigo-50 hover:text-indigo-600"
-                                        title="Ver detalle"
-                                      >
-                                        <FileText className="w-3.5 h-3.5" />
-                                      </Button>
+                                      <div className="flex items-center justify-center gap-0.5">
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-6 w-6 p-0 hover:bg-indigo-50 hover:text-indigo-600"
+                                          title="Ver detalle"
+                                          onClick={() => handleVerAcuerdo(acuerdo.id)}
+                                        >
+                                          <FileText className="w-3.5 h-3.5" />
+                                        </Button>
+                                        {puedeReactivar && !acuerdo.vigente && acuerdo.previo && (
+                                          <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-6 w-6 p-0 hover:bg-amber-50 hover:text-amber-600"
+                                            title={`Reactivar a ${acuerdo.previo}`}
+                                            onClick={() => {
+                                              setAcuerdoReactivar({ id: acuerdo.id, cuenta: acuerdo.cuenta, previo: acuerdo.previo! });
+                                              setComentarioReactivar('');
+                                            }}
+                                          >
+                                            <RotateCcw className="w-3.5 h-3.5" />
+                                          </Button>
+                                        )}
+                                      </div>
                                     </TableCell>
                                   </TableRow>
                                 ))
@@ -1915,8 +1746,10 @@ export function FichaGestion() {
                             <Label className="text-xs font-semibold text-slate-700">Teléfono</Label>
                             <Input
                               value={cdTelefono}
-                              onChange={(e) => setCdTelefono(e.target.value)}
-                              placeholder="Ingrese teléfono"
+                              onChange={(e) => setCdTelefono(soloDigitos(e.target.value))}
+                              placeholder="9 dígitos"
+                              inputMode="numeric"
+                              maxLength={9}
                               className="h-7 text-xs mt-1"
                             />
                           </div>
@@ -1927,11 +1760,14 @@ export function FichaGestion() {
                             <div className="w-[500px] border-2 border-slate-200 rounded-lg p-3 bg-slate-50">
                               <Label className="text-xs font-semibold text-slate-700 mb-2 block">Tipificación</Label>
                               <div className="space-y-1">
+                                {tipificacionesContactoDirecto.length === 0 && (
+                                  <span className="text-xs italic text-slate-400">Sin tipificaciones configuradas para el producto</span>
+                                )}
                                 {tipificacionesContactoDirecto.map((tip) => (
                                   <label
                                     key={tip.id}
                                     className={`flex items-center gap-2 px-3 py-1.5 rounded border cursor-pointer transition-all ${
-                                      cdTipificacion === tip.nombre
+                                      cdTipificacion === tip.id
                                         ? 'border-green-500 bg-green-50 text-green-700'
                                         : 'border-slate-200 bg-white hover:border-green-300 hover:bg-green-50/50'
                                     }`}
@@ -1939,10 +1775,10 @@ export function FichaGestion() {
                                     <input
                                       type="radio"
                                       name="tipificacion"
-                                      value={tip.nombre}
-                                      checked={cdTipificacion === tip.nombre}
+                                      value={tip.id}
+                                      checked={cdTipificacion === tip.id}
                                       onChange={() => {
-                                        setCdTipificacion(tip.nombre);
+                                        setCdTipificacion(tip.id);
                                         if (!tip.muestraRazones) {
                                           setCdRazonNoPago('');
                                         }
@@ -1957,20 +1793,20 @@ export function FichaGestion() {
 
                             {/* Razones de No Pago */}
                             <div className={`w-80 border-2 rounded-lg p-3 transition-all flex flex-col h-[240px] ${
-                              tipificacionesContactoDirecto.find(t => t.nombre === cdTipificacion)?.muestraRazones
+                              tipCdSel?.muestraRazones
                                 ? 'border-red-300 bg-red-50'
                                 : 'border-slate-200 bg-slate-50'
                             }`}>
                               <Label className="text-xs font-semibold text-slate-700 mb-2 block shrink-0">
                                 Razón No Pago
                               </Label>
-                              {tipificacionesContactoDirecto.find(t => t.nombre === cdTipificacion)?.muestraRazones ? (
+                              {tipCdSel?.muestraRazones ? (
                                 <div className="space-y-1 overflow-y-auto flex-1 pr-1">
                                   {razonesNoPago.map((razon) => (
                                     <label
                                       key={razon.id}
                                       className={`flex items-center gap-2 px-3 py-1.5 rounded border cursor-pointer transition-all ${
-                                        cdRazonNoPago === razon.nombre
+                                        cdRazonNoPago === razon.id
                                           ? 'border-red-400 bg-red-100 text-red-800'
                                           : 'border-slate-200 bg-white hover:border-red-300 hover:bg-red-50/50'
                                       }`}
@@ -1978,9 +1814,9 @@ export function FichaGestion() {
                                       <input
                                         type="radio"
                                         name="razonNoPago"
-                                        value={razon.nombre}
-                                        checked={cdRazonNoPago === razon.nombre}
-                                        onChange={() => setCdRazonNoPago(razon.nombre)}
+                                        value={razon.id}
+                                        checked={cdRazonNoPago === razon.id}
+                                        onChange={() => setCdRazonNoPago(razon.id)}
                                         className="w-3.5 h-3.5 text-red-500 focus:ring-red-500"
                                       />
                                       <span className="text-xs font-medium">{razon.nombre}</span>
@@ -2011,8 +1847,8 @@ export function FichaGestion() {
                                 type="button"
                                 variant="outline"
                                 onClick={() => setModalAgendamientoAbierto(true)}
-                                title="Agendamiento"
-                                className="h-9 w-9 p-0 flex items-center justify-center border-purple-300 hover:border-purple-500 hover:bg-purple-50"
+                                title={agendaPendiente ? `Agendado: ${formatearFecha(agendaPendiente.fechaagenda)} ${agendaPendiente.horaagenda}` : 'Agendamiento'}
+                                className={`h-9 w-9 p-0 flex items-center justify-center border-purple-300 hover:border-purple-500 hover:bg-purple-50 ${agendaPendiente ? 'bg-purple-100 border-purple-500' : ''}`}
                               >
                                 <Calendar className="w-4 h-4 text-purple-600" />
                               </Button>
@@ -2038,28 +1874,8 @@ export function FichaGestion() {
                             <Button
                               type="button"
                               size="sm"
-                              onClick={() => {
-                                // Validación básica
-                                if (!cdTelefono.trim()) {
-                                  // toast.error('Ingrese el teléfono');
-                                  return;
-                                }
-                                if (!cdTipificacion) {
-                                  // toast.error('Seleccione una tipificación');
-                                  return;
-                                }
-                                if (!cdComentario.trim()) {
-                                  // toast.error('Ingrese un comentario');
-                                  return;
-                                }
-                                // Guardar gestión
-                                // toast.success('Gestión registrada correctamente');
-                                // Limpiar formulario
-                                setCdTelefono('');
-                                setCdTipificacion('');
-                                setCdRazonNoPago('');
-                                setCdComentario('');
-                              }}
+                              onClick={() => guardarGestion('CD')}
+                              disabled={guardandoGestion}
                               className="h-8 px-4 text-xs bg-green-600 hover:bg-green-700"
                             >
                               <FileText className="w-3 h-3 mr-1" />
@@ -2089,6 +1905,7 @@ export function FichaGestion() {
                               <Label className="text-xs font-semibold text-slate-700">Fecha</Label>
                               <Input
                                 type="date"
+                                min={fechaLocal()}
                                 value={agFecha}
                                 onChange={(e) => setAgFecha(e.target.value)}
                                 className="h-8 text-xs"
@@ -2165,18 +1982,7 @@ export function FichaGestion() {
                           <Button
                             type="button"
                             size="sm"
-                            onClick={() => {
-                              if (!agFecha || !agHora) {
-                                // toast.error('Complete fecha y hora');
-                                return;
-                              }
-                              // toast.success('Agendamiento registrado');
-                              setModalAgendamientoAbierto(false);
-                              setAgFecha('');
-                              setAgHora('');
-                              setAgMotivo('seguimiento');
-                              setAgObservacion('');
-                            }}
+                            onClick={() => prepararAgendamiento(() => setModalAgendamientoAbierto(false))}
                             className="h-7 text-xs bg-purple-600 hover:bg-purple-700"
                           >
                             <Calendar className="w-3 h-3 mr-1" />
@@ -2205,6 +2011,7 @@ export function FichaGestion() {
                               <Label className="text-xs font-semibold text-slate-700">Fecha</Label>
                               <Input
                                 type="date"
+                                min={fechaLocal()}
                                 value={agFecha}
                                 onChange={(e) => setAgFecha(e.target.value)}
                                 className="h-8 text-xs"
@@ -2281,18 +2088,7 @@ export function FichaGestion() {
                           <Button
                             type="button"
                             size="sm"
-                            onClick={() => {
-                              if (!agFecha || !agHora) {
-                                // toast.error('Complete fecha y hora');
-                                return;
-                              }
-                              // toast.success('Agendamiento registrado');
-                              setModalAgendamientoIndirectoAbierto(false);
-                              setAgFecha('');
-                              setAgHora('');
-                              setAgMotivo('seguimiento');
-                              setAgObservacion('');
-                            }}
+                            onClick={() => prepararAgendamiento(() => setModalAgendamientoIndirectoAbierto(false))}
                             className="h-7 text-xs bg-purple-600 hover:bg-purple-700"
                           >
                             <Calendar className="w-3 h-3 mr-1" />
@@ -2310,8 +2106,10 @@ export function FichaGestion() {
                             <Label className="text-xs font-semibold text-slate-700">Teléfono</Label>
                             <Input
                               value={ciTelefono}
-                              onChange={(e) => setCiTelefono(e.target.value)}
-                              placeholder="Ingrese teléfono"
+                              onChange={(e) => setCiTelefono(soloDigitos(e.target.value))}
+                              placeholder="9 dígitos"
+                              inputMode="numeric"
+                              maxLength={9}
                               className="h-7 text-xs mt-1"
                             />
                           </div>
@@ -2322,11 +2120,14 @@ export function FichaGestion() {
                             <div className="w-[500px] border-2 border-slate-200 rounded-lg p-3 bg-slate-50">
                               <Label className="text-xs font-semibold text-slate-700 mb-2 block">Tipificación</Label>
                               <div className="space-y-1">
+                                {tipificacionesContactoIndirecto.length === 0 && (
+                                  <span className="text-xs italic text-slate-400">Sin tipificaciones configuradas para el producto</span>
+                                )}
                                 {tipificacionesContactoIndirecto.map((tip) => (
                                   <label
                                     key={tip.id}
                                     className={`flex items-center gap-2 px-3 py-1.5 rounded border cursor-pointer transition-all ${
-                                      ciTipificacion === tip.nombre
+                                      ciTipificacion === tip.id
                                         ? 'border-yellow-500 bg-yellow-50 text-yellow-700'
                                         : 'border-slate-200 bg-white hover:border-yellow-300 hover:bg-yellow-50/50'
                                     }`}
@@ -2334,10 +2135,10 @@ export function FichaGestion() {
                                     <input
                                       type="radio"
                                       name="tipificacionIndirecto"
-                                      value={tip.nombre}
-                                      checked={ciTipificacion === tip.nombre}
+                                      value={tip.id}
+                                      checked={ciTipificacion === tip.id}
                                       onChange={() => {
-                                        setCiTipificacion(tip.nombre);
+                                        setCiTipificacion(tip.id);
                                         if (!tip.muestraVinculos) {
                                           setCiVinculoCliente('');
                                         }
@@ -2352,64 +2153,35 @@ export function FichaGestion() {
 
                             {/* Vínculo con Cliente */}
                             <div className={`w-80 border-2 rounded-lg p-3 transition-all flex flex-col h-[240px] ${
-                              tipificacionesContactoIndirecto.find(t => t.nombre === ciTipificacion)?.muestraVinculos
+                              tipCiSel?.muestraVinculos
                                 ? 'border-amber-300 bg-amber-50'
                                 : 'border-slate-200 bg-slate-50'
                             }`}>
                               <Label className="text-xs font-semibold text-slate-700 mb-2 block shrink-0">
                                 Vínculo con Cliente
                               </Label>
-                              {tipificacionesContactoIndirecto.find(t => t.nombre === ciTipificacion)?.muestraVinculos ? (
+                              {tipCiSel?.muestraVinculos ? (
                                 <div className="space-y-1 overflow-y-auto flex-1 pr-1">
-                                  {/* Mostrar opciones según la tipificación */}
-                                  {ciTipificacion === 'Contacto con familia' && (
-                                    <>
-                                      {vinculosFamilia.map((vinculo) => (
-                                        <label
-                                          key={vinculo.id}
-                                          className={`flex items-center gap-2 px-3 py-1.5 rounded border cursor-pointer transition-all ${
-                                            ciVinculoCliente === vinculo.nombre
-                                              ? 'border-amber-400 bg-amber-100 text-amber-800'
-                                              : 'border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/50'
-                                          }`}
-                                        >
-                                          <input
-                                            type="radio"
-                                            name="vinculoCliente"
-                                            value={vinculo.nombre}
-                                            checked={ciVinculoCliente === vinculo.nombre}
-                                            onChange={() => setCiVinculoCliente(vinculo.nombre)}
-                                            className="w-3.5 h-3.5 text-amber-500 focus:ring-amber-500"
-                                          />
-                                          <span className="text-xs font-medium">{vinculo.nombre}</span>
-                                        </label>
-                                      ))}
-                                    </>
-                                  )}
-                                  {ciTipificacion === 'Contacto con tercero' && (
-                                    <>
-                                      {vinculosTercero.map((vinculo) => (
-                                        <label
-                                          key={vinculo.id}
-                                          className={`flex items-center gap-2 px-3 py-1.5 rounded border cursor-pointer transition-all ${
-                                            ciVinculoCliente === vinculo.nombre
-                                              ? 'border-amber-400 bg-amber-100 text-amber-800'
-                                              : 'border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/50'
-                                          }`}
-                                        >
-                                          <input
-                                            type="radio"
-                                            name="vinculoCliente"
-                                            value={vinculo.nombre}
-                                            checked={ciVinculoCliente === vinculo.nombre}
-                                            onChange={() => setCiVinculoCliente(vinculo.nombre)}
-                                            className="w-3.5 h-3.5 text-amber-500 focus:ring-amber-500"
-                                          />
-                                          <span className="text-xs font-medium">{vinculo.nombre}</span>
-                                        </label>
-                                      ))}
-                                    </>
-                                  )}
+                                  {vinculosCliente.map((vinculo) => (
+                                    <label
+                                      key={vinculo.id}
+                                      className={`flex items-center gap-2 px-3 py-1.5 rounded border cursor-pointer transition-all ${
+                                        ciVinculoCliente === vinculo.id
+                                          ? 'border-amber-400 bg-amber-100 text-amber-800'
+                                          : 'border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/50'
+                                      }`}
+                                    >
+                                      <input
+                                        type="radio"
+                                        name="vinculoCliente"
+                                        value={vinculo.id}
+                                        checked={ciVinculoCliente === vinculo.id}
+                                        onChange={() => setCiVinculoCliente(vinculo.id)}
+                                        className="w-3.5 h-3.5 text-amber-500 focus:ring-amber-500"
+                                      />
+                                      <span className="text-xs font-medium">{vinculo.nombre}</span>
+                                    </label>
+                                  ))}
                                 </div>
                               ) : (
                                 <div className="flex items-center justify-center flex-1 text-slate-400">
@@ -2435,8 +2207,8 @@ export function FichaGestion() {
                                 type="button"
                                 variant="outline"
                                 onClick={() => setModalAgendamientoIndirectoAbierto(true)}
-                                title="Agendamiento"
-                                className="h-9 w-9 p-0 flex items-center justify-center border-purple-300 hover:border-purple-500 hover:bg-purple-50"
+                                title={agendaPendiente ? `Agendado: ${formatearFecha(agendaPendiente.fechaagenda)} ${agendaPendiente.horaagenda}` : 'Agendamiento'}
+                                className={`h-9 w-9 p-0 flex items-center justify-center border-purple-300 hover:border-purple-500 hover:bg-purple-50 ${agendaPendiente ? 'bg-purple-100 border-purple-500' : ''}`}
                               >
                                 <Calendar className="w-4 h-4 text-purple-600" />
                               </Button>
@@ -2462,28 +2234,8 @@ export function FichaGestion() {
                             <Button
                               type="button"
                               size="sm"
-                              onClick={() => {
-                                // Validación básica
-                                if (!ciTelefono.trim()) {
-                                  // toast.error('Ingrese el teléfono');
-                                  return;
-                                }
-                                if (!ciTipificacion) {
-                                  // toast.error('Seleccione una tipificación');
-                                  return;
-                                }
-                                if (!ciComentario.trim()) {
-                                  // toast.error('Ingrese un comentario');
-                                  return;
-                                }
-                                // Guardar gestión
-                                // toast.success('Gestión registrada correctamente');
-                                // Limpiar formulario
-                                setCiTelefono('');
-                                setCiTipificacion('');
-                                setCiVinculoCliente('');
-                                setCiComentario('');
-                              }}
+                              onClick={() => guardarGestion('CI')}
+                              disabled={guardandoGestion}
                               className="h-8 px-4 text-xs bg-yellow-600 hover:bg-yellow-700"
                             >
                               <FileText className="w-3 h-3 mr-1" />
@@ -2502,8 +2254,10 @@ export function FichaGestion() {
                             <Label className="text-xs font-semibold text-slate-700">Teléfono</Label>
                             <Input
                               value={ncTelefono}
-                              onChange={(e) => setNcTelefono(e.target.value)}
-                              placeholder="Ingrese teléfono"
+                              onChange={(e) => setNcTelefono(soloDigitos(e.target.value))}
+                              placeholder="9 dígitos"
+                              inputMode="numeric"
+                              maxLength={9}
                               className="h-7 text-xs mt-1"
                             />
                           </div>
@@ -2512,11 +2266,14 @@ export function FichaGestion() {
                           <div className="w-[500px] border-2 border-slate-200 rounded-lg p-3 bg-slate-50">
                             <Label className="text-xs font-semibold text-slate-700 mb-2 block">Tipificación</Label>
                             <div className="grid grid-cols-2 gap-2">
-                              {tipificacionesNoContacto.map((tip) => (
+                              {tipificacionesNoContacto.length === 0 && (
+                                  <span className="text-xs italic text-slate-400">Sin tipificaciones configuradas para el producto</span>
+                                )}
+                                {tipificacionesNoContacto.map((tip) => (
                                 <label
                                   key={tip.id}
                                   className={`flex items-center gap-2 px-3 py-1.5 rounded border cursor-pointer transition-all ${
-                                    ncTipificacion === tip.nombre
+                                    ncTipificacion === tip.id
                                       ? 'border-red-500 bg-red-50 text-red-700'
                                       : 'border-slate-200 bg-white hover:border-red-300 hover:bg-red-50/50'
                                   }`}
@@ -2524,9 +2281,9 @@ export function FichaGestion() {
                                   <input
                                     type="radio"
                                     name="tipificacionNoContacto"
-                                    value={tip.nombre}
-                                    checked={ncTipificacion === tip.nombre}
-                                    onChange={() => setNcTipificacion(tip.nombre)}
+                                    value={tip.id}
+                                    checked={ncTipificacion === tip.id}
+                                    onChange={() => setNcTipificacion(tip.id)}
                                     className="w-3.5 h-3.5 text-red-600 focus:ring-red-500"
                                   />
                                   <span className="text-xs font-medium">{tip.nombre}</span>
@@ -2566,27 +2323,8 @@ export function FichaGestion() {
                             <Button
                               type="button"
                               size="sm"
-                              onClick={() => {
-                                // Validación básica
-                                if (!ncTelefono.trim()) {
-                                  // toast.error('Ingrese el teléfono');
-                                  return;
-                                }
-                                if (!ncTipificacion) {
-                                  // toast.error('Seleccione una tipificación');
-                                  return;
-                                }
-                                if (!ncComentario.trim()) {
-                                  // toast.error('Ingrese un comentario');
-                                  return;
-                                }
-                                // Guardar gestión
-                                // toast.success('Gestión registrada correctamente');
-                                // Limpiar formulario
-                                setNcTelefono('');
-                                setNcTipificacion('');
-                                setNcComentario('');
-                              }}
+                              onClick={() => guardarGestion('NOC')}
+                              disabled={guardandoGestion}
                               className="h-8 px-4 text-xs bg-red-600 hover:bg-red-700"
                             >
                               <FileText className="w-3 h-3 mr-1" />
@@ -2676,7 +2414,7 @@ export function FichaGestion() {
                   {tabDerecho === 'gestiones' && (
                     <ScrollArea className="h-full">
                       <div className="space-y-2">
-                        {gestionesFiltradas.map((gestion) => (
+                        {gestionesVista.map((gestion) => (
                           <div
                             key={gestion.id}
                             className="p-2.5 rounded-lg border-2 border-slate-400 bg-white shadow-sm hover:shadow-md transition-shadow"
@@ -2744,7 +2482,7 @@ export function FichaGestion() {
                             </div>
                           </div>
                         ))}
-                        {gestionesFiltradas.length === 0 && (
+                        {gestionesVista.length === 0 && (
                           <div className="text-center py-8 text-slate-500 text-sm">
                             No hay gestiones registradas
                           </div>
@@ -2930,7 +2668,7 @@ export function FichaGestion() {
                                 {pago.fecha}
                               </td>
                               <td className="text-xs text-center py-1.5 px-2 border border-slate-300 whitespace-nowrap font-semibold text-green-600">
-                                ${pago.monto.toLocaleString()}
+                                {formatearMoneda(pago.monto, pago.moneda)}
                               </td>
                             </tr>
                           ))}
@@ -3042,42 +2780,92 @@ export function FichaGestion() {
       {/* Modal de Edición de Acuerdo */}
       <ModalEdicionAcuerdo
         open={modalEdicionAcuerdoOpen}
-        onOpenChange={setModalEdicionAcuerdoOpen}
-        acuerdo={acuerdoSeleccionado ? {
-          id: acuerdoSeleccionado.id,
-          producto: acuerdoSeleccionado.producto,
-          identificacion: datosCliente.identificacion,
-          nombre: datosCliente.nombre,
-          cuenta: acuerdoSeleccionado.producto,
-          tipificacion: acuerdoSeleccionado.tipificacion,
-          fechaCreacion: acuerdoSeleccionado.fechaCreacion,
-          moneda: 'COP',
-          deudaTotal: acuerdoSeleccionado.montoTotal,
-          cuotas: acuerdoSeleccionado.cuotas,
-          montoAcuerdo: acuerdoSeleccionado.montoTotal,
-          estado: acuerdoSeleccionado.estado,
-        } : null}
+        onOpenChange={(abierto) => {
+          setModalEdicionAcuerdoOpen(abierto);
+          if (!abierto) setAcuerdoSeleccionado(null);
+        }}
+        idacuerdo={acuerdoSeleccionado}
+        onActualizado={recargar}
       />
 
       {/* Modal de Nuevo Acuerdo */}
       <ModalNuevoAcuerdo
         open={modalNuevoAcuerdoOpen}
         onOpenChange={setModalNuevoAcuerdoOpen}
-        cliente={{
+        cliente={cuentaSeleccionada ? {
+          idcuenta: cuentaSeleccionada.id,
           identificacion: datosCliente.identificacion,
           nombre: datosCliente.nombre,
-          cuenta: cuentaSeleccionada?.cuenta || '',
-          producto: cuentaSeleccionada?.producto || '',
-          moneda: cuentaSeleccionada?.moneda || 'COP',
-          montoDeuda: cuentaSeleccionada?.deudaTotal || 0,
-          porcentajeDescuento: 0,
-          montoCampana: 0,
-        }}
-        onSave={(data) => {
-          console.log('Acuerdo guardado:', data);
+          cuenta: cuentaSeleccionada.cuenta,
+          producto: cuentaSeleccionada.producto,
+          moneda: cuentaSeleccionada.moneda,
+          montoDeuda: cuentaSeleccionada.deudaTotal,
+          porcentajeDescuento: campanaSeleccionada?.porcentajeDescuento ?? 0,
+          montoCampana: campanaSeleccionada?.montoCampana ?? 0,
+        } : null}
+        tipificaciones={[...tipificacionesDe('PP'), ...tipificacionesDe('CV')]}
+        telefonoSugerido={cdTelefono}
+        onSave={() => {
           setModalNuevoAcuerdoOpen(false);
+          recargar();
         }}
       />
+
+      {/* Continuar gestionando */}
+      <Dialog open={dialogoContinuar} onOpenChange={setDialogoContinuar}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-indigo-700">
+              <FileText className="w-5 h-5" />
+              Gestión registrada
+            </DialogTitle>
+            <DialogDescription className="pt-2">
+              ¿Desea continuar gestionando a este cliente?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => { setDialogoContinuar(false); handleCerrarFicha(); }}>
+              No, cerrar ficha
+            </Button>
+            <Button onClick={() => setDialogoContinuar(false)} className="bg-indigo-600 hover:bg-indigo-700">
+              Sí, continuar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reactivar acuerdo del historial */}
+      <Dialog open={!!acuerdoReactivar} onOpenChange={(abierto) => { if (!abierto) setAcuerdoReactivar(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-600">
+              <RotateCcw className="w-5 h-5" />
+              Reactivar acuerdo
+            </DialogTitle>
+            <DialogDescription className="pt-2">
+              El acuerdo de la cuenta {acuerdoReactivar?.cuenta} volverá al estado {acuerdoReactivar?.previo}.
+              Solo es posible si la cuenta no tiene otro acuerdo vigente.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1">
+            <Label className="text-xs font-semibold text-slate-700">Comentario</Label>
+            <Textarea
+              value={comentarioReactivar}
+              onChange={(e) => setComentarioReactivar(e.target.value)}
+              placeholder="Motivo de la reactivación..."
+              className="text-xs min-h-[70px] resize-none"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setAcuerdoReactivar(null)}>
+              Cancelar
+            </Button>
+            <Button onClick={confirmarReactivacion} className="bg-amber-600 hover:bg-amber-700">
+              Reactivar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

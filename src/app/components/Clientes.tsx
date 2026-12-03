@@ -1,5 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router';
+import { useState } from 'react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -21,8 +20,15 @@ import {
 } from './ui/dialog';
 import { FileText, Search, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAcuerdos } from '../context/AcuerdosContext';
-import { buscarCuentas, type CuentaGestion } from '../lib/db';
+import {
+  ApiError,
+  bloquearFicha,
+  buscarCuentas,
+  liberarBloqueoFicha,
+  type CuentaGestion,
+  type FichaAbierta,
+} from '../lib/db';
+import { formatearFecha, formatearFechaHora, mensajeError } from '../lib/formato';
 
 interface Deuda {
   cuenta: string;
@@ -35,6 +41,7 @@ interface Deuda {
 interface Acuerdo {
   cuenta: string;
   tipoAcuerdo: string;
+  moneda: string;
   tipificacion: string;
   montoNegociado: number;
   cuotas: number;
@@ -76,69 +83,43 @@ function aClienteProducto(c: CuentaGestion): ClienteProducto {
         fechaCastigo: c.fechacastigo ? c.fechacastigo.slice(0, 10) : '',
       },
     ],
-    acuerdos: [],
+    acuerdos: (c.acuerdos ?? []).map((a) => ({
+      cuenta: c.cuenta,
+      tipoAcuerdo:
+        (a.tipo_acuerdo ?? a.codtipotipificacion ?? '') +
+        (a.tipo === 'pre-acuerdo' ? ' (Pre-acuerdo)' : '') +
+        (a.vigente ? '' : ` · ${a.estadoacuerdo}`),
+      tipificacion: a.tipificacion ?? '',
+      moneda: a.moneda ?? c.moneda ?? 'PEN',
+      montoNegociado: Number(a.montonegociado ?? 0),
+      cuotas: a.cantidadcuotas ?? 0,
+      fechaCreacion: formatearFecha(a.fechacreacion),
+    })),
     mejorGestion: gestion(c.fecha_mejor_gestion, c.mejor_gestion),
     ultimaGestion: gestion(c.fecha_ultima_gestion, c.ultima_gestion),
     estado: c.estado === 'inactivo' ? 'inactivo' : 'activo',
   };
 }
 
+type BuscarPor = 'identificacion' | 'cuenta' | 'nombre' | 'telefono';
+
 export function Clientes() {
-  const navigate = useNavigate();
-  const { acuerdos, preAcuerdos } = useAcuerdos();
-  const [buscarPor, setBuscarPor] = useState<'identificacion' | 'cuenta' | 'nombre'>('identificacion');
+  const [buscarPor, setBuscarPor] = useState<BuscarPor>('identificacion');
   const [valorBusqueda, setValorBusqueda] = useState('');
   const [estadoFiltro, setEstadoFiltro] = useState<'activo' | 'inactivo'>('activo');
   const [resultados, setResultados] = useState<ClienteProducto[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [cargando, setCargando] = useState(false);
-  const [cuentasApi, setCuentasApi] = useState<ClienteProducto[]>([]);
 
-  // Estado para el diálogo de confirmación
+  // Limite de fichas abiertas: el API rechaza abrir una nueva y devuelve las
+  // que el usuario tiene tomadas, para que libere una.
   const [dialogoAbierto, setDialogoAbierto] = useState(false);
   const [dialogoMismoCliente, setDialogoMismoCliente] = useState(false);
   const [clientePendiente, setClientePendiente] = useState<ClienteProducto | null>(null);
-
-  // Combinar las cuentas del API con los acuerdos del contexto
-  const clientesConAcuerdos = useMemo(() => {
-    const todosLosAcuerdos = [...acuerdos, ...preAcuerdos];
-
-    const clientesActualizados = cuentasApi.map(cliente => {
-      // Buscar acuerdos del contexto para este cliente
-      const acuerdosCliente = todosLosAcuerdos
-        .filter(a => a.identificacion === cliente.identificacion)
-        .map(a => ({
-          cuenta: a.cuenta,
-          tipoAcuerdo: a.tipoAcuerdo,
-          tipificacion: a.tipificacion,
-          montoNegociado: a.montoNegociado,
-          cuotas: a.cuotas,
-          fechaCreacion: a.fechaCreacion,
-        }));
-
-      // Si hay acuerdos del contexto, agregarlos a los existentes
-      if (acuerdosCliente.length > 0) {
-        return {
-          ...cliente,
-          acuerdos: [...cliente.acuerdos, ...acuerdosCliente],
-        };
-      }
-
-      return cliente;
-    });
-
-    return clientesActualizados;
-  }, [cuentasApi, acuerdos, preAcuerdos]);
-
-  useEffect(() => {
-    if (hasSearched) setResultados(clientesConAcuerdos);
-  }, [clientesConAcuerdos, hasSearched]);
-
-  // Limpiar sessionStorage de fichas al cargar la página
-  // Solo limpiar si no hay ficha abierta (para permitir volver a la ficha)
-  useEffect(() => {
-    // No limpiar automáticamente - el usuario puede volver a Clientes mientras tiene una ficha abierta
-  }, []);
+  const [fichasAbiertas, setFichasAbiertas] = useState<FichaAbierta[]>([]);
+  const [maximoFichas, setMaximoFichas] = useState(1);
+  const [liberando, setLiberando] = useState<string | null>(null);
+  const [abriendo, setAbriendo] = useState<string | null>(null);
 
   const handleBuscar = async () => {
     const valor = valorBusqueda.trim();
@@ -146,12 +127,16 @@ export function Clientes() {
       toast.error('Por favor ingrese un valor de búsqueda');
       return;
     }
+    if (buscarPor === 'telefono' && !/^\d{9}$/.test(valor)) {
+      toast.error('El teléfono debe tener 9 dígitos');
+      return;
+    }
 
     setCargando(true);
     try {
       const { datos } = await buscarCuentas({ [buscarPor]: valor, estado: estadoFiltro });
       const filtrados = datos.map(aClienteProducto);
-      setCuentasApi(filtrados);
+      setResultados(filtrados);
       setHasSearched(true);
 
       if (filtrados.length === 0) {
@@ -160,9 +145,9 @@ export function Clientes() {
         toast.success(`Se encontraron ${filtrados.length} resultado(s)`);
       }
     } catch (e) {
-      setCuentasApi([]);
+      setResultados([]);
       setHasSearched(true);
-      toast.error(e instanceof Error ? e.message : 'No se pudo realizar la búsqueda');
+      toast.error(mensajeError(e, 'No se pudo realizar la búsqueda'));
     } finally {
       setCargando(false);
     }
@@ -186,83 +171,76 @@ export function Clientes() {
     }
   };
 
-  // Función para verificar si la ficha realmente está abierta (usando heartbeat)
+  // La ficha escribe un latido en localStorage mientras esta abierta.
   const verificarFichaActiva = (): boolean => {
     const heartbeat = localStorage.getItem('fichaHeartbeat');
     if (!heartbeat) return false;
-
-    const tiempoHeartbeat = parseInt(heartbeat);
-    const tiempoActual = Date.now();
-    // Si el heartbeat es mayor a 3 segundos, la ficha ya no está activa
-    return (tiempoActual - tiempoHeartbeat) < 3000;
+    return Date.now() - parseInt(heartbeat) < 3000;
   };
 
-  const handleGestionar = (cliente: ClienteProducto) => {
-    // Verificar si ya existe una ficha de gestión abierta
-    const fichaAbierta = sessionStorage.getItem('fichaGestionAbierta');
-    const clienteAbierto = sessionStorage.getItem('clienteGestionId');
-
-    // Verificar si la ficha realmente está activa (heartbeat)
-    const fichaActiva = verificarFichaActiva();
-
-    if (fichaAbierta && fichaActiva && clienteAbierto === cliente.id) {
-      // La ficha ya está abierta para este mismo cliente - mostrar diálogo
+  const handleGestionar = async (cliente: ClienteProducto) => {
+    // La misma ficha ya esta abierta en otra pestana de este navegador.
+    if (verificarFichaActiva() && sessionStorage.getItem('clienteGestionId') === cliente.id) {
       setDialogoMismoCliente(true);
       return;
     }
 
-    if (fichaAbierta && fichaActiva && clienteAbierto !== cliente.id) {
-      // Hay una ficha abierta para otro cliente - mostrar diálogo
-      setClientePendiente(cliente);
-      setDialogoAbierto(true);
-      return;
+    setAbriendo(cliente.id);
+    try {
+      // El bloqueo evita que dos agentes gestionen la misma cuenta y aplica
+      // el maximo de fichas abiertas por usuario del producto.
+      await bloquearFicha(cliente.idcuenta);
+      abrirFichaGestion(cliente);
+    } catch (e) {
+      const detalle = e instanceof ApiError ? (e.detalle as { motivo?: string; maximo?: number; abiertas?: FichaAbierta[] }) : null;
+      if (e instanceof ApiError && e.status === 409 && detalle?.motivo === 'limite_fichas') {
+        setFichasAbiertas(detalle.abiertas ?? []);
+        setMaximoFichas(detalle.maximo ?? 1);
+        setClientePendiente(cliente);
+        setDialogoAbierto(true);
+      } else {
+        toast.error(mensajeError(e, 'No se pudo abrir la ficha'));
+      }
+    } finally {
+      setAbriendo(null);
     }
-
-    // Si hay una ficha registrada pero no está activa, limpiar todo
-    if (fichaAbierta && !fichaActiva) {
-      sessionStorage.removeItem('fichaGestionAbierta');
-      sessionStorage.removeItem('clienteGestion');
-      sessionStorage.removeItem('clienteGestionId');
-      localStorage.removeItem('fichaHeartbeat');
-    }
-
-    // No hay ficha abierta (o no está activa), abrir directamente
-    abrirFichaGestion(cliente);
   };
 
   const abrirFichaGestion = (cliente: ClienteProducto) => {
-    // Señalar a la ficha anterior que debe cerrarse (si existe)
-    const fichaAbierta = sessionStorage.getItem('fichaGestionAbierta');
-    if (fichaAbierta) {
-      localStorage.setItem('cerrarFichaAnterior', Date.now().toString());
-    }
-
-    // Marcar que hay una ficha abierta
     sessionStorage.setItem('fichaGestionAbierta', 'true');
-    // Guardar el ID del cliente que se está gestionando
     sessionStorage.setItem('clienteGestionId', cliente.id);
-
-    // Guardar los datos del cliente en sessionStorage para que la nueva pestaña los pueda leer
+    // Respaldo por si la ficha se abre sin el parametro idcuenta.
     sessionStorage.setItem('clienteGestion', JSON.stringify(cliente));
 
-    // Abrir la ficha de gestión en una nueva pestaña
-    const newWindow = window.open('/cobranza/ficha', '_blank');
-
-    // Si la ventana no se pudo abrir (bloqueador de popups)
+    const newWindow = window.open(`/cobranza/ficha?idcuenta=${encodeURIComponent(cliente.idcuenta)}`, '_blank');
     if (!newWindow) {
-      sessionStorage.removeItem('fichaGestionAbierta');
-      sessionStorage.removeItem('clienteGestionId');
-      sessionStorage.removeItem('clienteGestion');
+      liberarBloqueoFicha(cliente.idcuenta).catch(() => undefined);
       toast.error('No se pudo abrir la ficha. Permita ventanas emergentes en su navegador.');
     }
   };
 
-  const confirmarNuevaFicha = () => {
-    if (clientePendiente) {
-      abrirFichaGestion(clientePendiente);
+  const liberarFicha = async (ficha: FichaAbierta) => {
+    setLiberando(ficha.idcuenta);
+    try {
+      await liberarBloqueoFicha(ficha.idcuenta);
+      // Si esa ficha esta abierta en este navegador, se le pide que se cierre.
+      if (sessionStorage.getItem('clienteGestionId') === ficha.idcuenta) {
+        localStorage.setItem('cerrarFichaAnterior', Date.now().toString());
+      }
+      setFichasAbiertas((actuales) => actuales.filter((f) => f.idcuenta !== ficha.idcuenta));
+      toast.success(`Ficha de la cuenta ${ficha.cuenta} liberada`);
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo liberar la ficha'));
+    } finally {
+      setLiberando(null);
     }
+  };
+
+  const confirmarNuevaFicha = () => {
+    const cliente = clientePendiente;
     setDialogoAbierto(false);
     setClientePendiente(null);
+    if (cliente) handleGestionar(cliente);
   };
 
   const cancelarNuevaFicha = () => {
@@ -293,7 +271,13 @@ export function Clientes() {
               {/* Buscar por */}
               <div className="w-48 space-y-2">
                 <Label>Buscar por</Label>
-                <Select value={buscarPor} onValueChange={(value: any) => setBuscarPor(value)}>
+                <Select
+                  value={buscarPor}
+                  onValueChange={(value: BuscarPor) => {
+                    setBuscarPor(value);
+                    setValorBusqueda('');
+                  }}
+                >
                   <SelectTrigger className="!h-7 !py-1 text-xs border-sky-500">
                     <SelectValue />
                   </SelectTrigger>
@@ -301,6 +285,7 @@ export function Clientes() {
                     <SelectItem value="identificacion">Identificación</SelectItem>
                     <SelectItem value="cuenta">Cuenta</SelectItem>
                     <SelectItem value="nombre">Nombre</SelectItem>
+                    <SelectItem value="telefono">Teléfono</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -310,11 +295,15 @@ export function Clientes() {
                 <Label>Valor</Label>
                 <Input
                   value={valorBusqueda}
-                  onChange={(e) => setValorBusqueda(e.target.value)}
+                  onChange={(e) =>
+                    setValorBusqueda(buscarPor === 'telefono' ? e.target.value.replace(/\D/g, '').slice(0, 9) : e.target.value)
+                  }
+                  inputMode={buscarPor === 'telefono' ? 'numeric' : undefined}
                   onKeyPress={handleKeyPress}
                   placeholder={
                     buscarPor === 'identificacion' ? 'Ingrese identificación' :
                     buscarPor === 'cuenta' ? 'Ingrese número de cuenta' :
+                    buscarPor === 'telefono' ? 'Ingrese teléfono (9 dígitos)' :
                     'Ingrese nombre del cliente'
                   }
                   className="h-7 text-xs border-sky-500"
@@ -481,7 +470,7 @@ export function Clientes() {
                                     <td className="px-2 py-1 border-r border-gray-200">{acuerdo.tipoAcuerdo}</td>
                                     <td className="px-2 py-1 border-r border-gray-200">{acuerdo.tipificacion}</td>
                                     <td className="px-2 py-1 border-r border-gray-200 text-right font-semibold">
-                                      {formatCurrency(acuerdo.montoNegociado)}
+                                      {formatCurrency(acuerdo.montoNegociado, acuerdo.moneda)}
                                     </td>
                                     <td className="px-2 py-1 border-r border-gray-200 text-center">{acuerdo.cuotas}</td>
                                     <td className="px-2 py-1 text-center">{acuerdo.fechaCreacion}</td>
@@ -497,10 +486,11 @@ export function Clientes() {
                       <div className="flex justify-end pt-2">
                         <Button
                           onClick={() => handleGestionar(cliente)}
+                          disabled={abriendo === cliente.id}
                           className="bg-gray-700 hover:bg-gray-800 h-7 text-xs"
                         >
                           <FileText className="w-3 h-3 mr-1" />
-                          Gestionar
+                          {abriendo === cliente.id ? 'Abriendo...' : 'Gestionar'}
                         </Button>
                       </div>
                     </div>
@@ -521,20 +511,48 @@ export function Clientes() {
               Ficha de gestión abierta
             </DialogTitle>
             <DialogDescription className="pt-2">
-              Ya tiene una ficha de gestión abierta para otro cliente. ¿Desea cerrarla y abrir la nueva ficha?
+              Alcanzó el máximo de {maximoFichas} ficha(s) abierta(s). Libere una para abrir la ficha
+              {clientePendiente ? ` de ${clientePendiente.nombreCliente || clientePendiente.cuenta}` : ''}.
             </DialogDescription>
           </DialogHeader>
-          <div className="py-4">
-            <p className="text-sm text-gray-600">
-              Si continúa, la ficha actual se cerrará automáticamente y se abrirá la nueva.
-            </p>
+          <div className="py-2 space-y-2 max-h-64 overflow-y-auto">
+            {fichasAbiertas.length === 0 ? (
+              <p className="text-sm text-gray-600">Ya puede abrir la nueva ficha.</p>
+            ) : (
+              fichasAbiertas.map((ficha) => (
+                <div
+                  key={ficha.idcuenta}
+                  className="flex items-center justify-between gap-2 px-3 py-2 border border-amber-200 bg-amber-50 rounded"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-gray-800 truncate">{ficha.nombrecompleto || ficha.identificacion}</p>
+                    <p className="text-xs text-gray-600">
+                      Cuenta {ficha.cuenta} · abierta {formatearFechaHora(ficha.fechacreacion)}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs border-amber-400 text-amber-700 hover:bg-amber-100 shrink-0"
+                    disabled={liberando === ficha.idcuenta}
+                    onClick={() => liberarFicha(ficha)}
+                  >
+                    {liberando === ficha.idcuenta ? 'Liberando...' : 'Liberar'}
+                  </Button>
+                </div>
+              ))
+            )}
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" onClick={cancelarNuevaFicha}>
               Cancelar
             </Button>
-            <Button onClick={confirmarNuevaFicha} className="bg-amber-600 hover:bg-amber-700">
-              Aceptar
+            <Button
+              onClick={confirmarNuevaFicha}
+              disabled={fichasAbiertas.length >= maximoFichas}
+              className="bg-amber-600 hover:bg-amber-700"
+            >
+              Abrir nueva ficha
             </Button>
           </DialogFooter>
         </DialogContent>

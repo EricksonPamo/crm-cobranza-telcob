@@ -943,6 +943,22 @@ export interface CuentaGestion {
   mejor_gestion: string | null;
   idagente: string | null;
   agente: string | null;
+  /** Ultimos acuerdos de la cuenta (el vigente primero). */
+  acuerdos?: AcuerdoResumenCuenta[];
+}
+
+export interface AcuerdoResumenCuenta {
+  idacuerdo: string;
+  tipo: 'acuerdo' | 'pre-acuerdo';
+  estadoacuerdo: string;
+  codtipotipificacion: string | null;
+  tipo_acuerdo: string | null;
+  tipificacion: string | null;
+  montonegociado: number | string | null;
+  cantidadcuotas: number | null;
+  moneda: string | null;
+  fechacreacion: string;
+  vigente: boolean;
 }
 
 export interface FiltrosCuentas {
@@ -950,6 +966,7 @@ export interface FiltrosCuentas {
   identificacion?: string;
   cuenta?: string;
   nombre?: string;
+  telefono?: string;
   estado?: string;
   idbase?: string;
   idusuario?: string;
@@ -966,6 +983,18 @@ export async function getCuenta(idcuenta: string) {
 }
 
 // ---------- Ficha ----------
+
+export interface ConfigProducto {
+  tiempo_gestion_seg: number;
+  alerta_seg: number;
+  max_fichas_abiertas: number;
+  max_cuotas_reprogramacion: number;
+  meta_gestiones: number;
+  meta_contactos: number;
+  meta_compromisos: number;
+  meta_monto_compromisos: number;
+  meta_monto_pagos: number;
+}
 
 export interface FichaPersona {
   tipodocumento: string | null;
@@ -985,17 +1014,36 @@ export interface FichaPersona {
   sueldo: string | null;
 }
 
+/** Un dato personal configurado en la plantilla, ya con su valor. */
+export interface FichaDatoPersonal {
+  grupo: string;
+  etiqueta: string;
+  campo: string;
+  valor: unknown;
+}
+
+/** Columna que la plantilla manda mostrar en Cuentas o Campanas. */
+export interface FichaColumna {
+  campo: string;
+  etiqueta: string;
+  tipodato: string | null;
+}
+
 export interface FichaCuentaResumen {
   idcuenta: string;
   cuenta: string;
   producto: string | null;
+  subproducto: string | null;
   moneda: string | null;
   deudatotal: string | null;
   diasmora: number | null;
   fechacastigo: string | null;
   interes: string | null;
+  cancelaciondeuda: string | null;
   fecha_ultimo_pago: string | null;
   monto_ultimo_pago: string | null;
+  idacuerdo_vigente: string | null;
+  datos: Record<string, unknown> | null;
 }
 
 export interface FichaCampana {
@@ -1006,28 +1054,48 @@ export interface FichaCampana {
   detalle: string | null;
   fecha_inicio: string | null;
   fecha_fin: string | null;
+  datos: Record<string, unknown> | null;
 }
 
 export interface FichaAcuerdoVigente {
   idacuerdo: string;
   tipo: 'pre-acuerdo' | 'acuerdo';
+  idcuenta: string;
   cuenta: string;
+  telefono: string | null;
+  moneda: string | null;
   montonegociado: string;
   cantidadcuotas: number;
   fechacompromiso: string | null;
-  estadoacuerdo: string;
+  estadoacuerdo: EstadoAcuerdo;
   fechacreacion: string;
+  idtipificacion: string;
   tipificacion: string | null;
-  cuotas_pagadas: string;
-  cuotas_vencidas: string;
+  tipo_tipificacion: string;
+  cuotas_total: number;
+  cuotas_pagadas: number;
+  cuotas_vencidas: number;
   proxima_cuota: string | null;
+  monto_pagado: string;
 }
 
 export interface FichaPago {
   idpago: string;
   cuenta: string | null;
+  producto: string | null;
   fechapago: string | null;
+  moneda: string | null;
   montopago: string | null;
+}
+
+export interface FichaCancelacion {
+  idcuenta: string;
+  cuenta: string;
+  producto: string | null;
+  moneda: string | null;
+  deudatotal: string | null;
+  motivo: string;
+  fecha: string;
 }
 
 export interface FichaRetiro {
@@ -1040,24 +1108,32 @@ export interface FichaRetiro {
 
 export interface FichaHistorialAcuerdo {
   idacuerdo: string;
+  idcuenta: string;
   cuenta: string;
   tipo: 'pre-acuerdo' | 'acuerdo';
   telefono: string | null;
   montonegociado: string;
   cantidadcuotas: number;
   fechacreacion: string;
-  estadoacuerdo: string;
+  estadoacuerdo: EstadoAcuerdo;
+  estado_vigente_previo: EstadoAcuerdo | null;
   tipificacion: string | null;
+  tipo_tipificacion: string;
   agente: string;
 }
 
 export interface Ficha {
   cuenta: CuentaGestion;
+  config: ConfigProducto;
   persona: FichaPersona | null;
+  datosPersonales: FichaDatoPersonal[];
+  columnasCuenta: FichaColumna[];
+  columnasCampana: FichaColumna[];
   cuentasDelDeudor: FichaCuentaResumen[];
   campanas: FichaCampana[];
   acuerdosVigentes: FichaAcuerdoVigente[];
   pagos: FichaPago[];
+  cancelaciones: FichaCancelacion[];
   retiros: FichaRetiro[];
   historialAcuerdos: FichaHistorialAcuerdo[];
 }
@@ -1067,15 +1143,59 @@ export async function getFicha(idcuenta: string) {
   return apiFetch<Ficha>(`/ficha/${idcuenta}`);
 }
 
+export interface TipificacionFicha {
+  idtipificacion: string;
+  codtipotipificacion: 'CD' | 'CI' | 'NOC' | 'PP' | 'CV' | 'PA' | 'PAG' | string;
+  idtipotipificacion: string;
+  tipo: string;
+  idcanalcomunicacion: string;
+  canal: string;
+  codaccion: string | null;
+  accion: string | null;
+  codresultado: string | null;
+  resultado: string | null;
+  peso: number;
+  destacado: boolean;
+  mostrarvinculo: boolean;
+  tienerazonnopago: boolean;
+  maxcuotas: number | null;
+  permite_adjunto: boolean;
+  adjunto_obligatorio: boolean;
+  razones: { id: string; nombre: string }[];
+  vinculos: { id: string; nombre: string }[];
+}
+
+export interface CatalogosFicha {
+  tipificaciones: TipificacionFicha[];
+  porTipo: Record<string, TipificacionFicha[]>;
+  config: ConfigProducto;
+}
+
+/** Tipificaciones que el agente puede usar en esta cuenta, con sus reglas. */
+export async function getCatalogosFicha(idcuenta: string) {
+  return apiFetch<CatalogosFicha>(`/ficha/${idcuenta}/catalogos`);
+}
+
 export interface BloqueoFicha {
   propio: boolean;
   token: string;
   expira_en: string;
 }
 
+export interface FichaAbierta {
+  idcuenta: string;
+  cuenta: string;
+  identificacion: string;
+  nombrecompleto: string | null;
+  producto: string | null;
+  fechacreacion: string;
+  expira_en: string;
+}
+
 /**
- * Toma el bloqueo exclusivo de la ficha. Lanza ApiError con status 409 si
- * otro agente la tiene abierta; `detalle` trae quien y hasta cuando.
+ * Toma el bloqueo exclusivo de la ficha. Lanza ApiError 409 si otro agente la
+ * tiene abierta, o si el usuario ya alcanzo su maximo de fichas abiertas
+ * (`detalle.motivo === 'limite_fichas'`, con la lista en `detalle.abiertas`).
  */
 export async function bloquearFicha(idcuenta: string) {
   return apiPost<BloqueoFicha>(`/ficha/${idcuenta}/bloqueo`, {});
@@ -1089,7 +1209,22 @@ export async function liberarBloqueoFicha(idcuenta: string) {
   return apiDelete<{ success: boolean }>(`/ficha/${idcuenta}/bloqueo`);
 }
 
+/** Libera la ficha aunque la pestana se este cerrando (keepalive). */
+export function liberarBloqueoFichaAlSalir(idcuenta: string) {
+  fetch(`${API_BASE}/ficha/${idcuenta}/bloqueo`, {
+    method: 'DELETE',
+    credentials: 'include',
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+export async function getFichasAbiertas() {
+  return apiFetch<FichaAbierta[]>('/fichas-abiertas');
+}
+
 // ---------- Gestiones ----------
+
+export type TipoRegistroGestion = 'gestion' | 'pago' | 'reprogramacion' | 'cambio_estado' | 'acuerdo';
 
 export interface Gestion {
   idgestion: string;
@@ -1111,6 +1246,7 @@ export interface Gestion {
   idrazonnopago: string | null;
   idacuerdo: string | null;
   idusuario: string;
+  tipo_registro: TipoRegistroGestion;
   nombrecompleto: string | null;
   producto: string;
   tipificacion: string | null;
@@ -1152,26 +1288,73 @@ export async function getGestionesPorCuenta(
   );
 }
 
+/** Foto de la cuenta tomada al gestionar (trazabilidad de lo negociado). */
+export interface FotoGestion {
+  capturado_en: string;
+  cuenta: {
+    idcuenta: string;
+    cuenta: string;
+    identificacion: string;
+    nombrecompleto: string | null;
+    producto: string | null;
+    subproducto: string | null;
+    moneda: string | null;
+    deudatotal: string | number | null;
+    interes: string | number | null;
+    cancelaciondeuda: string | number | null;
+    diasmora: number | null;
+    fechacastigo: string | null;
+    fecha_ultimo_pago: string | null;
+    monto_ultimo_pago: string | number | null;
+  };
+  campanas: {
+    porcentaje: string | number | null;
+    montocampana: string | number | null;
+    detalle: string | null;
+    fecha_inicio: string | null;
+    fecha_fin: string | null;
+  }[];
+  acuerdo_vigente: {
+    idacuerdo: string;
+    tipo: string;
+    estado: string;
+    montonegociado: string | number;
+    cantidadcuotas: number;
+  } | null;
+}
+
+export interface DetalleGestion {
+  gestion: Gestion & { snapshot: FotoGestion | null };
+  actual: CuentaGestion;
+}
+
+export async function getDetalleGestion(idgestion: string) {
+  return apiFetch<DetalleGestion>(`/gestiones/detalle/${idgestion}`);
+}
+
 export interface NuevaGestion {
   idcuenta: string;
   idtipificacion: string;
+  telefono: string;
+  observacion: string;
   idtelefono?: string | null;
-  telefono?: string | null;
   origen_contacto?: 'Asignacion' | 'Search' | 'SBI' | null;
   idvinculo?: string | null;
   idrazonnopago?: string | null;
-  observacion?: string | null;
   idllamada?: string | null;
+  /** Agendamiento pendiente que esta gestion atiende. */
   idagenda?: string | null;
-  fechagestion?: string | null;
+  /** Agendamiento futuro que se crea junto con la gestion. */
+  agenda?: { fechaagenda: string; horaagenda: string; motivo: MotivoAgenda; observacion?: string } | null;
 }
 
 /**
- * Registra una gestion. El servidor resuelve producto, identificacion, tipo y
- * peso a partir de idcuenta e idtipificacion: no se envian desde el cliente.
+ * Registra una gestion. El servidor valida telefono (9 digitos), comentario,
+ * razon de no pago y relacionado segun la tipificacion, y guarda la foto de
+ * la cuenta para trazabilidad.
  */
 export async function createGestion(data: NuevaGestion) {
-  return apiPost<Gestion>('/gestiones', data);
+  return apiPost<Gestion & { agenda: Agendamiento | null }>('/gestiones', data);
 }
 
 export interface TelefonoResumen {
@@ -1210,7 +1393,13 @@ export type EstadoAcuerdo =
   | 'No Aprobado'
   | 'Cumplido'
   | 'Incumplido'
+  | 'Cancelado'
   | 'Eliminado';
+
+/** Estados en que un acuerdo sigue vigente (admite pagos y cambios). */
+export const ESTADOS_VIGENTES: EstadoAcuerdo[] = [
+  'Creado', 'Aprobado', 'Aprobado por Excepcion', 'Aprobado Interno',
+];
 
 export interface Acuerdo {
   idacuerdo: string;
@@ -1228,6 +1417,7 @@ export interface Acuerdo {
   cantidadcuotas: number;
   fechacompromiso: string | null;
   estadoacuerdo: EstadoAcuerdo;
+  estado_vigente_previo?: EstadoAcuerdo | null;
   comentario: string | null;
   idusuario: string;
   fechacreacion: string;
@@ -1235,7 +1425,11 @@ export interface Acuerdo {
   producto: string;
   tipificacion: string | null;
   tipo_contacto: string;
+  codtipotipificacion?: string;
   agente: string;
+  monto_pagado?: string;
+  cuotas_pagadas?: number;
+  proxima_cuota?: string | null;
 }
 
 export type EstadoCuota =
@@ -1248,15 +1442,19 @@ export type EstadoCuota =
 
 export interface DetallePago {
   nro: number;
-  fechaPago: string;
+  fechapago: string;
   monto: string;
+  codigooperacion: string | null;
+  comentario: string | null;
+  usuario: string | null;
+  fechacreacion: string;
 }
 
 export interface AcuerdoCuota {
   idcuota: string;
-  idacuerdo: string;
   nrocuota: string;
   orden: number;
+  suborden: number;
   montocuota: string;
   fechacompromiso: string;
   montopagado: string;
@@ -1264,12 +1462,12 @@ export interface AcuerdoCuota {
   estadocuota: EstadoCuota;
   numeroreprogramacion: number;
   idcuotaorigen: string | null;
-  historial_pagos: DetallePago[];
+  pagos: DetallePago[];
 }
 
 export interface AcuerdoAdjunto {
   idadjunto: string;
-  tipodocumento: 'Correo' | 'Documento' | 'Chat-WhatsApp';
+  tipodocumento: TipoDocumentoAdjunto;
   nombrearchivo: string;
   tipomime: string | null;
   tamanobytes: number | null;
@@ -1284,11 +1482,32 @@ export interface AcuerdoHistorial {
   usuario: string;
 }
 
+export interface EstadoSiguiente {
+  estado: EstadoAcuerdo;
+  requiere_adjunto: boolean;
+  convierte_acuerdo: boolean;
+}
+
 export interface AcuerdoDetalle {
   acuerdo: Acuerdo;
   cuotas: AcuerdoCuota[];
   adjuntos: AcuerdoAdjunto[];
   historial: AcuerdoHistorial[];
+  reglas: {
+    max_cuotas_reprogramacion: number;
+    max_reprogramaciones: number;
+    permite_adjunto: boolean;
+    todas_pagadas: boolean;
+    vigente: boolean;
+  };
+  permisos: {
+    registrar_pago: boolean;
+    reprogramar: boolean;
+    editar_cuotas: boolean;
+    cambiar_estado: boolean;
+    reactivar: boolean;
+  };
+  estadosSiguientes: EstadoSiguiente[];
 }
 
 export interface FiltrosAcuerdos {
@@ -1317,44 +1536,88 @@ export async function getAcuerdo(idacuerdo: string) {
   return apiFetch<AcuerdoDetalle>(`/acuerdos/${idacuerdo}`);
 }
 
+export type TipoDocumentoAdjunto = 'Correo' | 'Documento' | 'Chat-WhatsApp';
+
+/** Archivo listo para enviar al API (contenido en base64). */
+export interface AdjuntoNuevo {
+  tipodocumento: TipoDocumentoAdjunto;
+  nombrearchivo: string;
+  tipomime: string;
+  contenido: string;
+}
+
+/** Lee un File del navegador como AdjuntoNuevo. */
+export function leerAdjunto(archivo: File, tipodocumento: TipoDocumentoAdjunto): Promise<AdjuntoNuevo> {
+  return new Promise((resolve, reject) => {
+    const lector = new FileReader();
+    lector.onload = () =>
+      resolve({
+        tipodocumento,
+        nombrearchivo: archivo.name,
+        tipomime: archivo.type || 'application/octet-stream',
+        contenido: String(lector.result).replace(/^data:[^,]*,/, ''),
+      });
+    lector.onerror = () => reject(lector.error ?? new Error('No se pudo leer el archivo'));
+    lector.readAsDataURL(archivo);
+  });
+}
+
+export function urlAdjunto(idadjunto: string) {
+  return `${API_BASE}/acuerdos/adjuntos/${idadjunto}`;
+}
+
+export async function subirAdjuntosAcuerdo(idacuerdo: string, adjuntos: AdjuntoNuevo[]) {
+  return apiPost<AcuerdoAdjunto[]>(`/acuerdos/${idacuerdo}/adjuntos`, { adjuntos });
+}
+
 export interface NuevoAcuerdo {
   idcuenta: string;
   idtipificacion: string;
+  telefono: string;
   montonegociado: number;
-  cuotas: { nrocuota: string; montocuota: number; fechacompromiso: string }[];
-  tipo?: 'pre-acuerdo' | 'acuerdo';
-  telefono?: string | null;
+  comentario: string;
+  cuotas: { montocuota: number; fechacompromiso: string }[];
   fechacompromiso?: string | null;
-  estadoacuerdo?: EstadoAcuerdo;
-  comentario?: string | null;
-  idgestion?: string | null;
-  fechagestion?: string | null;
+  adjuntos?: AdjuntoNuevo[];
 }
 
 /**
- * Crea el acuerdo y sus cuotas en una transaccion. El servidor valida que la
- * suma de las cuotas cuadre con el monto negociado y que se respeten el
- * maximo de cuotas y los limites de monto de tipificacion_config.
+ * Crea el acuerdo (siempre como pre-acuerdo en estado Creado) con sus cuotas.
+ * El servidor numera las cuotas (promesa 1..N, convenio CI, 1.., CB), valida
+ * que sumen el monto negociado y que la cuenta no tenga otro acuerdo vigente.
  */
 export async function createAcuerdo(data: NuevoAcuerdo) {
   return apiPost<Acuerdo>('/acuerdos', data);
 }
 
-/**
- * Cambia el estado del acuerdo. Si la tipificacion tiene ciclo configurado,
- * el servidor rechaza (403) las transiciones que el perfil no puede hacer.
- */
+/** Cambia el estado. El comentario es obligatorio; algunos estados piden adjunto. */
 export async function updateEstadoAcuerdo(
   idacuerdo: string,
   estadoacuerdo: EstadoAcuerdo,
-  comentario?: string
+  comentario: string,
+  adjuntos?: AdjuntoNuevo[]
 ) {
-  return apiPut<Acuerdo>(`/acuerdos/${idacuerdo}/estado`, { estadoacuerdo, comentario });
+  return apiPut<Acuerdo>(`/acuerdos/${idacuerdo}/estado`, { estadoacuerdo, comentario, adjuntos });
+}
+
+/** Devuelve un acuerdo cerrado a su ultimo estado vigente. */
+export async function reactivarAcuerdo(idacuerdo: string, comentario: string) {
+  return apiPost<Acuerdo>(`/acuerdos/${idacuerdo}/reactivar`, { comentario });
+}
+
+/** Edita montos y fechas de las cuotas de un pre-acuerdo. */
+export async function editarCuotasPreAcuerdo(
+  idacuerdo: string,
+  cuotas: { idcuota: string; montocuota: number; fechacompromiso: string }[],
+  comentario: string
+) {
+  return apiPut<{ success: boolean }>(`/acuerdos/${idacuerdo}/cuotas`, { cuotas, comentario });
 }
 
 // ---------- Cuotas ----------
 
-export interface Cuota extends AcuerdoCuota {
+export interface Cuota extends Omit<AcuerdoCuota, 'pagos' | 'idcuotaorigen'> {
+  idacuerdo: string;
   idcuenta: string;
   idproducto: string;
   identificacion: string;
@@ -1365,10 +1628,13 @@ export interface Cuota extends AcuerdoCuota {
   montonegociado: string;
   cantidadcuotas: number;
   fechacreacion: string;
+  tipo: 'pre-acuerdo' | 'acuerdo';
+  estadoacuerdo: EstadoAcuerdo;
   producto: string;
   tipificacion: string | null;
   tipo_contacto: string;
   agente: string;
+  telefono: string | null;
 }
 
 export interface FiltrosCuotas {
@@ -1378,8 +1644,11 @@ export interface FiltrosCuotas {
   nombre?: string;
   estadocuota?: string;
   idacuerdo?: string;
+  tipo?: 'pre-acuerdo' | 'acuerdo';
   desde?: string;
   hasta?: string;
+  creado_desde?: string;
+  creado_hasta?: string;
   limit?: number;
   cursor?: string | null;
 }
@@ -1388,23 +1657,31 @@ export async function getCuotas(filtros: FiltrosCuotas) {
   return apiFetch<Pagina<Cuota>>(`/cuotas${qs(filtros as Record<string, ValorFiltro>)}`);
 }
 
-/** Solo se puede pagar si todas las cuotas anteriores estan saldadas. */
+/**
+ * Registra un pago. Las cuotas se pagan en orden, sin exceder el saldo, con
+ * fecha no futura y comentario obligatorio. Solo en acuerdos (no pre-acuerdos).
+ */
 export async function registrarPagoCuota(
   idcuota: string,
-  data: { monto: number; fechapago?: string; idpago?: string }
+  data: { monto: number; fechapago: string; comentario: string; codigooperacion?: string }
 ) {
-  return apiPost<{ idcuotapago: string; nro: number; monto: string; fechapago: string }>(
+  return apiPost<{ idcuotapago: string; nro: number; monto: string; fechapago: string; todas_pagadas: boolean }>(
     `/cuotas/${idcuota}/pagos`,
     data
   );
 }
 
-/** Maximo dos reprogramaciones por cuota. */
+/**
+ * Parte una cuota sin pagos en varias (hasta max_cuotas_reprogramacion del
+ * producto) que sumen su monto, con fechas desde hoy y no posteriores a la
+ * siguiente cuota. Maximo dos reprogramaciones por cuota.
+ */
 export async function reprogramarCuota(
   idcuota: string,
-  data: { montocuota: number; fechacompromiso: string }
+  partes: { montocuota: number; fechacompromiso: string }[],
+  comentario: string
 ) {
-  return apiPost<AcuerdoCuota>(`/cuotas/${idcuota}/reprogramar`, data);
+  return apiPost<AcuerdoCuota[]>(`/cuotas/${idcuota}/reprogramar`, { partes, comentario });
 }
 
 // ---------- Agenda ----------
@@ -1606,47 +1883,7 @@ export async function sincronizarCargue(idcargue: number) {
     {}
   );
 }
-// ---------- Cuentas (pantalla Clientes) ----------
-
-export interface CuentaGestion {
-  idcuenta: string;
-  idproducto: string;
-  idbase: string;
-  identificacion: string;
-  cuenta: string;
-  tipodocumento: string | null;
-  nombrecompleto: string | null;
-  producto_nombre: string | null;
-  subproducto: string | null;
-  moneda: string | null;
-  deudatotal: string | null;
-  interes: string | null;
-  diasmora: number | null;
-  fechacastigo: string | null;
-  total_gestiones: number;
-  fecha_ultima_gestion: string | null;
-  fecha_mejor_gestion: string | null;
-  idpersona: string | null;
-  estado: string;
-  producto: string;
-  ultima_gestion: string | null;
-  mejor_gestion: string | null;
-  idagente: string | null;
-  agente: string | null;
-}
-
-export interface FiltrosCuentas {
-  identificacion?: string;
-  cuenta?: string;
-  nombre?: string;
-  estado?: string;
-}
-
 /** GET /api/cuentas: busqueda de la pantalla Clientes (una fila por cuenta). */
 export async function buscarCuentas(filtros: FiltrosCuentas) {
-  const params = new URLSearchParams();
-  for (const [clave, valor] of Object.entries(filtros)) {
-    if (valor) params.set(clave, valor);
-  }
-  return apiFetch<{ datos: CuentaGestion[]; cursor: unknown }>(`/cuentas?${params}`);
+  return getCuentas(filtros);
 }

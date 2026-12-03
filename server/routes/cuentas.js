@@ -22,13 +22,30 @@ const SELECT_CUENTA = `
          tu.resultado AS ultima_gestion,
          tm.resultado AS mejor_gestion,
          asg.idusuario AS idagente,
-         pu.nombre_completo AS agente
+         pu.nombre_completo AS agente,
+         COALESCE(ac.acuerdos, '[]'::json) AS acuerdos
   FROM cuenta_gestion cg
   JOIN productos p ON p.idproducto = cg.idproducto
   LEFT JOIN tipificacion tu ON tu.idtipificacion = cg.idtipificacion_ultima
   LEFT JOIN tipificacion tm ON tm.idtipificacion = cg.idtipificacion_mejor
   LEFT JOIN asignacion asg ON asg.idcuenta = cg.idcuenta AND asg.vigente
   LEFT JOIN perfiles_usuario pu ON pu.id = asg.idusuario
+  -- Ultimos acuerdos de la cuenta para la tarjeta de Clientes (el vigente primero).
+  LEFT JOIN LATERAL (
+    SELECT json_agg(x ORDER BY x.vigente DESC, x.fechacreacion DESC) AS acuerdos
+    FROM (
+      SELECT a.idacuerdo, a.tipo, a.estadoacuerdo, tt.codtipotipificacion,
+             tt.nombre AS tipo_acuerdo, t.resultado AS tipificacion,
+             a.montonegociado, a.cantidadcuotas, a.moneda, a.fechacreacion,
+             a.idacuerdo = cg.idacuerdo_vigente AS vigente
+      FROM acuerdo a
+      JOIN tipificacion t ON t.idtipificacion = a.idtipificacion
+      JOIN tipificacion_tipo tt ON tt.idtipotipificacion = t.idtipotipificacion
+      WHERE a.idcuenta = cg.idcuenta AND a.estado = 'activo'
+      ORDER BY a.idacuerdo = cg.idacuerdo_vigente DESC, a.fechacreacion DESC
+      LIMIT 5
+    ) x
+  ) ac ON true
 `;
 
 /**
