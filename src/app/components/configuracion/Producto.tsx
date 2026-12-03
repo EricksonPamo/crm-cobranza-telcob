@@ -12,10 +12,11 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '../ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
-import { Plus, Pencil, Trash2, Package, Search, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, Package, Search, ChevronLeft, ChevronRight, Loader2, Settings } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { ConfiguracionOperativaProducto } from './ConfiguracionOperativaProducto';
 
 interface FormData {
   nombre: string;
@@ -39,6 +40,7 @@ export function Producto() {
   const [fechaHasta, setFechaHasta] = useState('');
   const [criteriosAplicados, setCriteriosAplicados] = useState({ fechaDesde: '', fechaHasta: '' });
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [productoConfig, setProductoConfig] = useState<{ idproducto: string; nombre: string } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState<FormData>({ nombre: '', idempresa: '', estado: 'activo' });
   const [paginaActual, setPaginaActual] = useState(1);
@@ -333,6 +335,7 @@ export function Producto() {
                 <TableCell className="text-right py-0.5">
                   <div className="flex justify-end gap-2">
                     <Button variant="ghost" size="icon" onClick={() => handleEdit(p)}><Pencil className="w-4 h-4" /></Button>
+                    <Button variant="ghost" size="icon" title="Configuración operativa" onClick={() => setProductoConfig({ idproducto: p.idproducto, nombre: p.nombre })}><Settings className="w-4 h-4 text-sky-600" /></Button>
                     <Button variant="ghost" size="icon" onClick={() => handleDelete(p.idproducto)}><Trash2 className="w-4 h-4 text-red-600" /></Button>
                   </div>
                 </TableCell>
@@ -349,6 +352,12 @@ export function Producto() {
           </div>
         </div>
       </CardContent>
+
+      <ConfiguracionOperativaProducto
+        open={!!productoConfig}
+        onOpenChange={(abierto) => { if (!abierto) setProductoConfig(null); }}
+        producto={productoConfig}
+      />
     </Card>
   );
 }

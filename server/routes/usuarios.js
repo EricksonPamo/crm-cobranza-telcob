@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { q } from '../db.js';
 import { hashPassword } from '../lib/password.js';
-import { asyncHandler, badRequest, noEncontrado } from '../lib/http.js';
+import { asyncHandler, badRequest, conflicto, noEncontrado } from '../lib/http.js';
 import { leerPaginacion } from '../lib/sql.js';
 import {
   COLUMNAS_USUARIO_PUBLICAS,
@@ -16,14 +16,17 @@ router.get(
   '/',
   administracion,
   asyncHandler(async (req, res) => {
+    // La administracion de usuarios ve tambien los inactivos (para reactivarlos);
+    // ?estado=activo acota.
     const { limite } = leerPaginacion(req);
+    const estado = ['activo', 'inactivo'].includes(req.query.estado) ? req.query.estado : null;
     const filas = await q(
       `SELECT ${COLUMNAS_USUARIO_PUBLICAS}
        FROM perfiles_usuario
-       WHERE estado = 'activo'
-       ORDER BY fecha_creacion DESC
+       WHERE ($2::text IS NULL OR estado = $2)
+       ORDER BY estado, fecha_creacion DESC
        LIMIT $1`,
-      [limite]
+      [limite, estado]
     );
     res.json(filas);
   })
@@ -62,6 +65,23 @@ router.post(
     if (!d.username || !d.nombre_completo || !d.email || !d.tipo_usuario) {
       throw badRequest('username, nombre_completo, email y tipo_usuario son obligatorios');
     }
+    if (!/^[A-Za-z0-9._-]{3,50}$/.test(d.username)) {
+      throw badRequest('El usuario debe tener de 3 a 50 caracteres: letras, numeros, punto, guion o guion bajo');
+    }
+    if (d.telefono && !/^\d{9}$/.test(d.telefono)) {
+      throw badRequest('El telefono debe tener 9 digitos');
+    }
+    const duplicado = await q(
+      'SELECT username, email FROM perfiles_usuario WHERE lower(username) = lower($1) OR lower(email) = lower($2) LIMIT 1',
+      [d.username, d.email]
+    );
+    if (duplicado[0]) {
+      throw conflicto(
+        duplicado[0].username.toLowerCase() === String(d.username).toLowerCase()
+          ? 'Ya existe un usuario con ese nombre de usuario'
+          : 'Ya existe un usuario con ese email'
+      );
+    }
     if (!ROLES.includes(d.tipo_usuario)) {
       throw badRequest(`tipo_usuario debe ser uno de: ${ROLES.join(', ')}`);
     }
@@ -75,8 +95,8 @@ router.post(
 
     const filas = await q(
       `INSERT INTO perfiles_usuario
-         (username, password_hash, nombre_completo, email, tipo_usuario, estado)
-       VALUES ($1, $2, $3, $4, $5, $6)
+         (username, password_hash, nombre_completo, email, tipo_usuario, estado, telefono)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING ${COLUMNAS_USUARIO_PUBLICAS}`,
       [
         d.username,
@@ -85,6 +105,7 @@ router.post(
         d.email,
         d.tipo_usuario,
         d.estado || 'activo',
+        d.telefono || null,
       ]
     );
     res.json(filas[0]);
@@ -99,16 +120,32 @@ router.put(
     if (d.tipo_usuario && !ROLES.includes(d.tipo_usuario)) {
       throw badRequest(`tipo_usuario debe ser uno de: ${ROLES.join(', ')}`);
     }
+    if (d.telefono && !/^\d{9}$/.test(d.telefono)) {
+      throw badRequest('El telefono debe tener 9 digitos');
+    }
+    if (req.params.id === req.usuario.id && (d.estado === 'inactivo' || (d.tipo_usuario && d.tipo_usuario !== req.usuario.rol))) {
+      throw badRequest('No puedes desactivar ni cambiar el rol de tu propio usuario');
+    }
+    if (d.email) {
+      const duplicado = await q(
+        'SELECT 1 FROM perfiles_usuario WHERE lower(email) = lower($1) AND id <> $2',
+        [d.email, req.params.id]
+      );
+      if (duplicado[0]) throw conflicto('Ya existe un usuario con ese email');
+    }
 
     const filas = await q(
       `UPDATE perfiles_usuario SET
          nombre_completo = COALESCE($1, nombre_completo),
          email = COALESCE($2, email),
          tipo_usuario = COALESCE($3, tipo_usuario),
-         estado = COALESCE($4, estado)
+         estado = COALESCE($4, estado),
+         telefono = CASE WHEN $6::boolean THEN NULLIF($7, '') ELSE telefono END,
+         fecha_actualizacion = NOW()
        WHERE id = $5
        RETURNING ${COLUMNAS_USUARIO_PUBLICAS}`,
-      [d.nombre_completo, d.email, d.tipo_usuario, d.estado, req.params.id]
+      [d.nombre_completo, d.email, d.tipo_usuario, d.estado, req.params.id,
+       d.telefono !== undefined, d.telefono ?? null]
     );
     if (!filas[0]) throw noEncontrado('Usuario no encontrado');
     res.json(filas[0]);

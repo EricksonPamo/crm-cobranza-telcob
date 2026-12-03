@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
-import { User, UserRole } from '../types/user';
+import { User, UserRole, roleMapAppToBD, roleMapBDtoApp } from '../types/user';
+import { cambiarPasswordUsuario, createUsuario, deleteUsuario, getUsuarios, updateUsuario, type PerfilUsuario } from '../lib/db';
+import { mensajeError } from '../lib/formato';
+import { useAuth } from '../contexts/AuthContext';
 import { roleLabels, roleColors } from '../data/modules';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -31,11 +34,31 @@ import { Badge } from './ui/badge';
 import { Plus, Pencil, Trash2, Search } from 'lucide-react';
 import { toast } from 'sonner';
 
+/** Usuario de la pantalla: el del app mas el nombre de acceso. */
+type UsuarioFila = User & { username: string };
+
+function aUsuario(u: PerfilUsuario): UsuarioFila {
+  return {
+    id: u.id,
+    username: u.username,
+    nombre: u.nombre_completo,
+    email: u.email,
+    telefono: u.telefono ?? '',
+    rol: roleMapBDtoApp[u.tipo_usuario] || 'cobrador',
+    estado: u.estado === 'activo' ? 'activo' : 'inactivo',
+    fechaCreacion: u.fecha_creacion,
+  };
+}
+
 export function Users() {
-  const [users, setUsers] = useState<User[]>([]);
+  const { currentUser } = useAuth();
+  const [users, setUsers] = useState<UsuarioFila[]>([]);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [guardando, setGuardando] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editingUser, setEditingUser] = useState<UsuarioFila | null>(null);
   const [formData, setFormData] = useState<Partial<User>>({
     nombre: '',
     email: '',
@@ -48,48 +71,61 @@ export function Users() {
     loadUsers();
   }, []);
 
-  const loadUsers = () => {
-    const savedUsers = localStorage.getItem('users');
-    if (savedUsers) {
-      setUsers(JSON.parse(savedUsers));
+  const loadUsers = async () => {
+    try {
+      setUsers((await getUsuarios()).map(aUsuario));
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudieron cargar los usuarios'));
     }
   };
 
-  const saveUsers = (updatedUsers: User[]) => {
-    localStorage.setItem('users', JSON.stringify(updatedUsers));
-    setUsers(updatedUsers);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (editingUser) {
-      // Editar usuario existente
-      const updatedUsers = users.map((user) =>
-        user.id === editingUser.id ? { ...editingUser, ...formData } : user
-      );
-      saveUsers(updatedUsers);
-      toast.success('Usuario actualizado correctamente');
-    } else {
-      // Crear nuevo usuario
-      const newUser: User = {
-        id: Date.now().toString(),
-        nombre: formData.nombre!,
-        email: formData.email!,
-        telefono: formData.telefono!,
-        rol: formData.rol as UserRole,
-        estado: formData.estado as 'activo' | 'inactivo',
-        fechaCreacion: new Date().toISOString(),
-      };
-      saveUsers([...users, newUser]);
-      toast.success('Usuario creado correctamente');
+    const telefono = (formData.telefono ?? '').trim();
+    if (telefono && !/^\d{9}$/.test(telefono)) {
+      toast.error('El teléfono debe tener 9 dígitos');
+      return;
+    }
+    if (!editingUser && password.length < 8) {
+      toast.error('La contraseña debe tener al menos 8 caracteres');
+      return;
+    }
+    if (editingUser && password && password.length < 8) {
+      toast.error('La nueva contraseña debe tener al menos 8 caracteres');
+      return;
     }
 
-    resetForm();
+    setGuardando(true);
+    try {
+      const datos = {
+        nombre_completo: formData.nombre!.trim(),
+        email: formData.email!.trim(),
+        telefono,
+        tipo_usuario: roleMapAppToBD[formData.rol as UserRole],
+        estado: formData.estado as string,
+      };
+      if (editingUser) {
+        await updateUsuario(editingUser.id, datos);
+        if (password) await cambiarPasswordUsuario(editingUser.id, password);
+        toast.success('Usuario actualizado correctamente');
+      } else {
+        await createUsuario({ ...datos, username: username.trim(), password });
+        toast.success('Usuario creado correctamente');
+      }
+      resetForm();
+      await loadUsers();
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo guardar el usuario'));
+    } finally {
+      setGuardando(false);
+    }
   };
 
-  const handleEdit = (user: User) => {
+  const handleEdit = (user: UsuarioFila) => {
     setEditingUser(user);
+    setUsername(user.username);
+    setPassword('');
     setFormData({
       nombre: user.nombre,
       email: user.email,
@@ -100,11 +136,19 @@ export function Users() {
     setIsDialogOpen(true);
   };
 
-  const handleDelete = (userId: string) => {
-    if (confirm('¿Está seguro de eliminar este usuario?')) {
-      const updatedUsers = users.filter((user) => user.id !== userId);
-      saveUsers(updatedUsers);
-      toast.success('Usuario eliminado correctamente');
+  // Los usuarios no se borran: se desactivan y conservan su historial de gestiones.
+  const handleDelete = async (userId: string) => {
+    if (userId === currentUser?.id) {
+      toast.error('No puede desactivar su propio usuario');
+      return;
+    }
+    if (!confirm('¿Está seguro de desactivar este usuario? No podrá iniciar sesión.')) return;
+    try {
+      await deleteUsuario(userId);
+      toast.success('Usuario desactivado correctamente');
+      await loadUsers();
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo desactivar el usuario'));
     }
   };
 
@@ -116,6 +160,8 @@ export function Users() {
       rol: 'cobrador',
       estado: 'activo',
     });
+    setUsername('');
+    setPassword('');
     setEditingUser(null);
     setIsDialogOpen(false);
   };
@@ -126,6 +172,7 @@ export function Users() {
         (user) =>
           user.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
           user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          user.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
           roleLabels[user.rol].toLowerCase().includes(searchTerm.toLowerCase())
       ),
     [users, searchTerm]
@@ -172,6 +219,31 @@ export function Users() {
                 </DialogHeader>
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div className="space-y-2">
+                    <Label htmlFor="username">Usuario</Label>
+                    <Input
+                      id="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value.replace(/\s/g, ''))}
+                      disabled={!!editingUser}
+                      maxLength={50}
+                      required
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="password">{editingUser ? 'Nueva Contraseña (opcional)' : 'Contraseña'}</Label>
+                    <Input
+                      id="password"
+                      type="password"
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={editingUser ? 'Dejar en blanco para mantenerla' : 'Mínimo 8 caracteres'}
+                      required={!editingUser}
+                    />
+                  </div>
+
+                  <div className="space-y-2">
                     <Label htmlFor="nombre">Nombre Completo</Label>
                     <Input
                       id="nombre"
@@ -201,10 +273,12 @@ export function Users() {
                     <Input
                       id="telefono"
                       value={formData.telefono}
+                      inputMode="numeric"
+                      maxLength={9}
+                      placeholder="9 dígitos"
                       onChange={(e) =>
-                        setFormData({ ...formData, telefono: e.target.value })
+                        setFormData({ ...formData, telefono: e.target.value.replace(/\D/g, '').slice(0, 9) })
                       }
-                      required
                     />
                   </div>
 
@@ -251,7 +325,7 @@ export function Users() {
                   </div>
 
                   <div className="flex gap-3 pt-4">
-                    <Button type="submit" className="flex-1">
+                    <Button type="submit" className="flex-1" disabled={guardando}>
                       {editingUser ? 'Actualizar' : 'Crear Usuario'}
                     </Button>
                     <Button
@@ -274,6 +348,7 @@ export function Users() {
             <TableHeader>
               <TableRow>
                 <TableHead>Nombre</TableHead>
+                <TableHead>Usuario</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Teléfono</TableHead>
                 <TableHead>Tipo de Usuario</TableHead>
@@ -285,7 +360,7 @@ export function Users() {
             <TableBody>
               {filteredUsers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8 text-gray-500">
+                  <TableCell colSpan={8} className="text-center py-8 text-gray-500">
                     No se encontraron usuarios
                   </TableCell>
                 </TableRow>
@@ -293,8 +368,9 @@ export function Users() {
                 filteredUsers.map((user) => (
                   <TableRow key={user.id}>
                     <TableCell className="font-medium">{user.nombre}</TableCell>
+                    <TableCell>{user.username}</TableCell>
                     <TableCell>{user.email}</TableCell>
-                    <TableCell>{user.telefono}</TableCell>
+                    <TableCell>{user.telefono || '-'}</TableCell>
                     <TableCell>
                       <Badge className={roleColors[user.rol]}>
                         {roleLabels[user.rol]}
@@ -323,6 +399,8 @@ export function Users() {
                           variant="ghost"
                           size="icon"
                           onClick={() => handleDelete(user.id)}
+                          disabled={user.estado === 'inactivo' || user.id === currentUser?.id}
+                          title="Desactivar usuario"
                         >
                           <Trash2 className="w-4 h-4 text-red-600" />
                         </Button>

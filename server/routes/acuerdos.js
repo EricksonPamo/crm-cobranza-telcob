@@ -327,11 +327,13 @@ router.post(
       const contexto = await client.query(
         `SELECT cg.idcuenta, cg.idproducto, cg.identificacion, cg.cuenta,
                 cg.nombrecompleto, cg.moneda, cg.deudatotal, cg.idacuerdo_vigente,
+                cg.interes, cg.cancelaciondeuda,
                 t.idtipificacion, t.idcanalcomunicacion, t.idtipotipificacion, t.peso, t.destacado,
                 t.idproducto AS tip_producto,
                 tt.nombre AS tipo_nombre, tt.codtipotipificacion,
                 cfg.maxcuotas, cfg.montomin_activo, cfg.montomin_comparador, cfg.montomin_porcentaje,
                 cfg.montomax_activo, cfg.montomax_comparador, cfg.montomax_porcentaje,
+                cfg.montomin_campo, cfg.montomax_campo,
                 COALESCE(cfg.permite_adjunto, true) AS permite_adjunto,
                 COALESCE(cfg.adjunto_obligatorio, false) AS adjunto_obligatorio
          FROM cuenta_gestion cg
@@ -368,8 +370,14 @@ router.post(
         return String(i);
       });
 
-      // Monto minimo/maximo, como % de la deuda.
-      const deuda = Number(ctx.deudatotal ?? 0);
+      // Monto minimo/maximo, como % del campo configurado (por defecto la deuda total).
+      const base = (campo) => {
+        switch ((campo || '').toLowerCase()) {
+          case 'cancelaciondeuda': return Number(ctx.cancelaciondeuda ?? 0);
+          case 'interes': return Number(ctx.interes ?? 0);
+          default: return Number(ctx.deudatotal ?? 0);
+        }
+      };
       const comparar = (valor, comparador, umbral) => {
         switch (comparador) {
           case 'mayor_que': return valor > umbral;
@@ -379,14 +387,16 @@ router.post(
           default: return true;
         }
       };
-      if (ctx.montomin_activo && deuda > 0) {
-        const umbral = (deuda * Number(ctx.montomin_porcentaje ?? 0)) / 100;
+      const baseMin = base(ctx.montomin_campo);
+      const baseMax = base(ctx.montomax_campo);
+      if (ctx.montomin_activo && baseMin > 0) {
+        const umbral = (baseMin * Number(ctx.montomin_porcentaje ?? 0)) / 100;
         if (!comparar(monto, ctx.montomin_comparador, umbral)) {
           throw badRequest(`El monto negociado no cumple el minimo configurado (${umbral.toFixed(2)})`);
         }
       }
-      if (ctx.montomax_activo && deuda > 0) {
-        const umbral = (deuda * Number(ctx.montomax_porcentaje ?? 0)) / 100;
+      if (ctx.montomax_activo && baseMax > 0) {
+        const umbral = (baseMax * Number(ctx.montomax_porcentaje ?? 0)) / 100;
         if (!comparar(monto, ctx.montomax_comparador, umbral)) {
           throw badRequest(`El monto negociado no cumple el maximo configurado (${umbral.toFixed(2)})`);
         }

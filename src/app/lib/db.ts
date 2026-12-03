@@ -54,6 +54,7 @@ export interface PerfilUsuario {
   password_hash: string;
   nombre_completo: string;
   email: string;
+  telefono: string | null;
   tipo_usuario: string;
   estado: string;
   ultimo_acceso: string | null;
@@ -274,7 +275,7 @@ export async function getUsuarioByUsername(username: string) {
   return apiFetch<PerfilUsuario>(`/usuarios/username/${encodeURIComponent(username)}`);
 }
 
-export async function createUsuario(data: Omit<PerfilUsuario, 'id' | 'fecha_creacion' | 'fecha_actualizacion' | 'ultimo_acceso'>) {
+export async function createUsuario(data: Omit<PerfilUsuario, 'id' | 'password_hash' | 'fecha_creacion' | 'fecha_actualizacion' | 'ultimo_acceso'> & { password: string }) {
   return apiPost<PerfilUsuario>('/usuarios', data);
 }
 
@@ -284,6 +285,11 @@ export async function updateUsuario(id: string, data: Partial<PerfilUsuario>) {
 
 export async function deleteUsuario(id: string) {
   return apiDelete<void>(`/usuarios/${id}`);
+}
+
+/** Reseteo de contrasena por un administrador. */
+export async function cambiarPasswordUsuario(id: string, password: string) {
+  return apiPut<{ success: boolean }>(`/usuarios/${id}/password`, { password });
 }
 
 // =====================================================
@@ -750,14 +756,18 @@ export interface TipificacionRecord {
   fechamodificacion: string | null;
   idusuariomod: string;
   estado: string;
+  idproducto?: string | null;
+  mostrarvinculo?: boolean | null;
 }
 
 export async function getTipificaciones() {
   return apiFetch<TipificacionRecord[]>('/tipificacion');
 }
 
-export async function getTipificacionesByProducto(idproducto: string) {
-  return apiFetch<TipificacionRecord[]>(`/tipificacion/producto/${idproducto}`);
+export async function getTipificacionesByProducto(idproducto: string, opciones: { inactivas?: boolean } = {}) {
+  return apiFetch<TipificacionRecord[]>(
+    `/tipificacion/producto/${idproducto}${opciones.inactivas ? '?inactivas=1' : ''}`
+  );
 }
 
 export interface TipificacionImportRow {
@@ -823,6 +833,8 @@ export async function createTipificacion(data: {
   tienerazonnopago?: boolean;
   idusuario: string;
   estado?: string;
+  idproducto?: string | null;
+  mostrarvinculo?: boolean;
   razonesNoPago?: string[];
   vinculos?: string[];
 }) {
@@ -861,6 +873,7 @@ export interface UsuarioSesion {
   username: string;
   nombre_completo: string;
   email: string;
+  telefono?: string | null;
   tipo_usuario: string;
   estado: string;
 }
@@ -1834,6 +1847,8 @@ export interface TipificacionConfig {
   montomax_comparador: string | null;
   montomax_campo: string | null;
   montomax_porcentaje: string | null;
+  permite_adjunto: boolean;
+  adjunto_obligatorio: boolean;
 }
 
 export async function getTipificacionConfig(idtipificacion: string) {
@@ -1854,6 +1869,8 @@ export interface AcuerdoCiclo {
   estadosiguiente: string;
   tipousuario: string;
   estado: string;
+  requiere_adjunto: boolean;
+  convierte_acuerdo: boolean;
 }
 
 export async function getAcuerdoCiclos(idtipificacion: string) {
@@ -1866,6 +1883,8 @@ export async function saveAcuerdoCiclo(data: {
   estadosiguiente: string;
   tipousuario: string;
   estado?: string;
+  requiere_adjunto?: boolean;
+  convierte_acuerdo?: boolean;
 }) {
   return apiPost<AcuerdoCiclo>('/acuerdo-ciclo', data);
 }
@@ -1886,4 +1905,57 @@ export async function sincronizarCargue(idcargue: number) {
 /** GET /api/cuentas: busqueda de la pantalla Clientes (una fila por cuenta). */
 export async function buscarCuentas(filtros: FiltrosCuentas) {
   return getCuentas(filtros);
+}
+
+// ---------- Configuracion operativa del producto ----------
+
+export interface ProductoConfigValores {
+  tiempo_gestion_seg: number;
+  alerta_seg: number;
+  max_fichas_abiertas: number;
+  max_cuotas_reprogramacion: number;
+  meta_gestiones: number;
+  meta_contactos: number;
+  meta_compromisos: number;
+  meta_monto_compromisos: number | string;
+  meta_monto_pagos: number | string;
+}
+
+export interface ProductoConfigTipo {
+  idtipotipificacion: string;
+  codtipotipificacion: string;
+  nombre: string;
+  habilitado: boolean;
+  mostrarficha: boolean;
+}
+
+export type PermisoProducto = 'editar_preacuerdo' | 'cambiar_estado_acuerdo' | 'reactivar_acuerdo';
+
+export interface ProductoConfigPermiso {
+  idpermiso?: number;
+  permiso: PermisoProducto;
+  tipousuario: string | null;
+  idusuario: string | null;
+  usuario?: string | null;
+}
+
+export interface ProductoConfig {
+  config: ProductoConfigValores;
+  tipos: ProductoConfigTipo[];
+  permisos: ProductoConfigPermiso[];
+}
+
+export async function getProductoConfig(idproducto: string) {
+  return apiFetch<ProductoConfig>(`/productos/${idproducto}/config`);
+}
+
+export async function saveProductoConfig(
+  idproducto: string,
+  data: {
+    config?: Partial<ProductoConfigValores>;
+    tipos?: Pick<ProductoConfigTipo, 'idtipotipificacion' | 'habilitado' | 'mostrarficha'>[];
+    permisos?: Pick<ProductoConfigPermiso, 'permiso' | 'tipousuario' | 'idusuario'>[];
+  }
+) {
+  return apiPut<{ success: boolean }>(`/productos/${idproducto}/config`, data);
 }

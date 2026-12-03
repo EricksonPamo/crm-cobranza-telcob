@@ -18,7 +18,7 @@ function aUsuarioApp(dbUser: db.UsuarioSesion): User {
     id: dbUser.id,
     nombre: dbUser.nombre_completo,
     email: dbUser.email,
-    telefono: '',
+    telefono: dbUser.telefono ?? '',
     rol: roleMapBDtoApp[dbUser.tipo_usuario] || 'cobrador',
     estado: dbUser.estado === 'activo' ? 'activo' : 'inactivo',
     fechaCreacion: new Date().toISOString(),

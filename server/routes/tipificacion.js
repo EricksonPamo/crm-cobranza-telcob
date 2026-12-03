@@ -47,10 +47,12 @@ router.get(
       await q(
         `${SELECT_TIPIFICACION.replace('SELECT t.*,', 'SELECT t.*, pt.mostrarficha AS tipo_mostrarficha,')}
          JOIN producto_tipificacion pt ON pt.idtipificacion = tt.idtipotipificacion
-         WHERE pt.idproducto = $1 AND pt.estado = 'activo' AND t.estado = 'activo'
+         WHERE pt.idproducto = $1 AND pt.estado = 'activo'
+           AND ($2::boolean OR t.estado = 'activo')
            AND (t.idproducto IS NULL OR t.idproducto = $1)
          ORDER BY tt.nombre, cc.nombre, t.peso, t.accion`,
-        [req.params.idproducto]
+        // ?inactivas=1 lo usa la pantalla de configuracion para poder reactivarlas.
+        [req.params.idproducto, req.query.inactivas === '1']
       )
     );
   })

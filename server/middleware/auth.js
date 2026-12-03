@@ -6,7 +6,7 @@ import { noAutorizado, prohibido } from '../lib/http.js';
 // esta aqui: el GET /api/usuarios original hacia SELECT * y exponia el hash
 // de todos los usuarios.
 export const COLUMNAS_USUARIO_PUBLICAS = `
-  id, username, nombre_completo, email, tipo_usuario, estado,
+  id, username, nombre_completo, email, telefono, tipo_usuario, estado,
   ultimo_acceso, fecha_creacion, fecha_actualizacion
 `;
 
