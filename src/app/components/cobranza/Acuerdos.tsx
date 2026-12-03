@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 
 // Obtener fecha actual en formato YYYY-MM-DD
 const obtenerFechaActual = () => {
@@ -18,7 +18,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Textarea } from '../ui/textarea';
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Pencil } from 'lucide-react';
 import { ModalEdicionAcuerdo } from './ModalEdicionAcuerdo';
-import { useAcuerdos } from '../../context/AcuerdosContext';
+import { toast } from 'sonner';
+import { getAcuerdos, type Acuerdo as AcuerdoApi, type FiltrosAcuerdos } from '../../lib/db';
+import { formatearFecha as formatearFechaBase, formatearMoneda as formatearMonedaBase, fechaLocal, mensajeError } from '../../lib/formato';
+import { cargarPaginas, useProductosActivos, valoresUnicos } from '../../lib/listados';
 
 // Tipos de datos
 interface Acuerdo {
@@ -52,109 +55,31 @@ interface FiltrosColumna {
   estado: string[];
 }
 
-// Productos simulados
-const productosActivos = [
-  'BCP Castigo',
-  'Scotiabank Mora',
-  'BBVA Vehicular Premium',
-  'Interbank Tarjetas',
-  'Banco Pichincha',
-  'Crediscotia Premium'
-];
-
-// Datos simulados de acuerdos (pre-acuerdos aprobados que pasaron a este módulo)
-// 5 registros con montoAcuerdo < 30,000
-const acuerdosSimulados: Acuerdo[] = [
-  {
-    id: 'ACU-001',
-    producto: 'BCP Castigo',
-    identificacion: '1234567890',
-    nombre: 'Juan Carlos Pérez García',
-    cuenta: '001-001-001-001',
-    telefono: '3101234567',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Promesa de Pago',
-    montoAcuerdo: 8500,
-    cuotas: 3,
-    fechaCreacion: '2026-03-21',
-    agente: 'María González',
-    estado: 'Aprobado',
-    moneda: 'COP',
-    deudaTotal: 25000,
-  },
-  {
-    id: 'ACU-002',
-    producto: 'Scotiabank Mora',
-    identificacion: '0987654321',
-    nombre: 'María Fernanda López Rodríguez',
-    cuenta: '002-002-002-002',
-    telefono: '3107654321',
-    tipoContacto: 'Correo',
-    tipificacion: 'Convenio de Pago',
-    montoAcuerdo: 14000,
-    cuotas: 6,
-    fechaCreacion: '2026-03-21',
-    agente: 'Carlos Méndez',
-    estado: 'Aprobado Excepción',
-    moneda: 'COP',
-    deudaTotal: 29000,
-  },
-  {
-    id: 'ACU-003',
-    producto: 'BBVA Vehicular Premium',
-    identificacion: '5555666677',
-    nombre: 'Carlos Alberto Ramírez Santos',
-    cuenta: '003-003-003-003',
-    telefono: '3109876543',
-    tipoContacto: 'WhatsApp',
-    tipificacion: 'Promesa de Pago',
-    montoAcuerdo: 20000,
-    cuotas: 5,
-    fechaCreacion: '2026-03-21',
-    agente: 'Ana Martínez',
-    estado: 'Aprobado',
-    moneda: 'COP',
-    deudaTotal: 27500,
-  },
-  {
-    id: 'ACU-004',
-    producto: 'Interbank Tarjetas',
-    identificacion: '4567891230',
-    nombre: 'Ana Patricia Silva Morales',
-    cuenta: '004-004-004-004',
-    telefono: '3101234567',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Negociación Exitosa',
-    montoAcuerdo: 5000,
-    cuotas: 4,
-    fechaCreacion: '2026-03-21',
-    agente: 'Pedro Sánchez',
-    estado: 'Aprobado Excepción',
-    moneda: 'COP',
-    deudaTotal: 18000,
-  },
-  {
-    id: 'ACU-005',
-    producto: 'Banco Pichincha',
-    identificacion: '7788990011',
-    nombre: 'Roberto Andrés Vega Núñez',
-    cuenta: '005-005-005-005',
-    telefono: '3107654321',
-    tipoContacto: 'Presencial',
-    tipificacion: 'Convenio de Pago',
-    montoAcuerdo: 29500,
-    cuotas: 8,
-    fechaCreacion: '2026-03-21',
-    agente: 'María González',
-    estado: 'Aprobado',
-    moneda: 'COP',
-    deudaTotal: 29500,
-  },
-];
+/** Fila del API -> fila de la tabla. */
+function aAcuerdo(a: AcuerdoApi): Acuerdo {
+  return {
+    id: a.idacuerdo,
+    producto: a.producto,
+    identificacion: a.identificacion,
+    nombre: a.nombrecompleto ?? '',
+    cuenta: a.cuenta,
+    telefono: a.telefono ?? '',
+    tipoContacto: a.tipo_contacto,
+    tipificacion: a.tipificacion ?? '',
+    montoAcuerdo: Number(a.montonegociado),
+    cuotas: a.cantidadcuotas,
+    fechaCreacion: fechaLocal(new Date(a.fechacreacion)),
+    agente: a.agente,
+    estado: a.estadoacuerdo,
+    moneda: a.moneda ?? 'PEN',
+    deudaTotal: Number(a.deudatotal ?? 0),
+  } as Acuerdo;
+}
 
 export function Acuerdos() {
-  // Hook del contexto de acuerdos
-  const { acuerdos: acuerdosContext } = useAcuerdos();
+  const [acuerdos, setAcuerdos] = useState<Acuerdo[]>([]);
+  const [buscando, setBuscando] = useState(false);
+  const productosActivos = useProductosActivos();
 
   // Estados del formulario de búsqueda (lo que el usuario está editando)
   const fechaActual = obtenerFechaActual();
@@ -197,39 +122,13 @@ export function Acuerdos() {
   // NOTA: Este módulo muestra acuerdos que fueron aprobados desde Pre-Acuerdos.
   // Los registros llegan aquí automáticamente cuando su estado cambia a "Aprobado" o "Aprobado Excepción".
 
-  // Datos combinados: simulados + contexto
-  const acuerdosDelContexto = acuerdosContext.map(acuerdo => ({
-    id: acuerdo.id,
-    producto: acuerdo.producto,
-    identificacion: acuerdo.identificacion,
-    nombre: acuerdo.nombre,
-    cuenta: acuerdo.cuenta,
-    telefono: acuerdo.telefono,
-    tipoContacto: 'Teléfono',
-    tipificacion: acuerdo.tipificacion,
-    montoAcuerdo: acuerdo.montoNegociado,
-    cuotas: acuerdo.cuotas,
-    fechaCreacion: acuerdo.fechaCreacion,
-    agente: acuerdo.agente,
-    estado: acuerdo.estado,
-    moneda: acuerdo.moneda,
-    deudaTotal: acuerdo.deudaTotal,
-  }));
-  const todosLosAcuerdos = [...acuerdosSimulados, ...acuerdosDelContexto];
-
-  // Obtener valores únicos para filtros (función auxiliar)
-  const obtenerValoresUnicos = (campo: keyof Acuerdo): string[] => {
-    const valores = todosLosAcuerdos.map(a => String(a[campo]));
-    return [...new Set(valores)].sort();
-  };
-
-  // CRÍTICO: Memoizar valores únicos para evitar recalcularlos en cada render
-  const valoresUnicosProducto = useMemo(() => obtenerValoresUnicos('producto'), [acuerdosContext]);
-  const valoresUnicosTipoContacto = useMemo(() => obtenerValoresUnicos('tipoContacto'), [acuerdosContext]);
-  const valoresUnicosTipificacion = useMemo(() => obtenerValoresUnicos('tipificacion'), [acuerdosContext]);
-  const valoresUnicosFechaCreacion = useMemo(() => obtenerValoresUnicos('fechaCreacion'), [acuerdosContext]);
-  const valoresUnicosAgente = useMemo(() => obtenerValoresUnicos('agente'), [acuerdosContext]);
-  const valoresUnicosEstado = useMemo(() => obtenerValoresUnicos('estado'), [acuerdosContext]);
+  // Valores de los filtros de columna, sobre lo cargado
+  const valoresUnicosProducto = useMemo(() => valoresUnicos(acuerdos, (x) => x.producto), [acuerdos]);
+  const valoresUnicosTipoContacto = useMemo(() => valoresUnicos(acuerdos, (x) => x.tipoContacto), [acuerdos]);
+  const valoresUnicosTipificacion = useMemo(() => valoresUnicos(acuerdos, (x) => x.tipificacion), [acuerdos]);
+  const valoresUnicosFechaCreacion = useMemo(() => valoresUnicos(acuerdos, (x) => x.fechaCreacion).reverse(), [acuerdos]);
+  const valoresUnicosAgente = useMemo(() => valoresUnicos(acuerdos, (x) => x.agente), [acuerdos]);
+  const valoresUnicosEstado = useMemo(() => valoresUnicos(acuerdos, (x) => x.estado), [acuerdos]);
 
   // Manejar selección de productos (simular multi-select básico)
   const toggleProducto = (producto: string) => {
@@ -240,8 +139,37 @@ export function Acuerdos() {
     );
   };
 
-  // Función de búsqueda - Aplica los filtros del formulario a la tabla
-  const handleBuscar = () => {
+  // Función de búsqueda: los criterios principales van al servidor
+  const handleBuscar = async () => {
+    const filtros: FiltrosAcuerdos = { limit: 500 };
+    if (productosSeleccionados.length > 0) filtros.idproducto = productosSeleccionados;
+    const valor = valorBusqueda.trim();
+    if (buscarPor === 'fechaCreacion') {
+      if (fechaDesde && fechaHasta && fechaDesde > fechaHasta) {
+        toast.error('La fecha desde no puede ser mayor que la fecha hasta');
+        return;
+      }
+      if (fechaDesde) filtros.desde = fechaDesde;
+      if (fechaHasta) filtros.hasta = fechaHasta;
+    } else if (valor) {
+      if (buscarPor === 'telefono' && !/^\d{9}$/.test(valor)) {
+        toast.error('El teléfono debe tener 9 dígitos');
+        return;
+      }
+      (filtros as Record<string, unknown>)[buscarPor] = valor;
+    }
+
+    setBuscando(true);
+    try {
+      const { datos, truncado } = await cargarPaginas((cursor) => getAcuerdos({ ...filtros, cursor }));
+      setAcuerdos(datos.map(aAcuerdo));
+      if (truncado) toast.info('Se muestran los registros más recientes; acote la búsqueda para ver el resto');
+    } catch (e) {
+      setAcuerdos([]);
+      toast.error(mensajeError(e, 'No se pudo realizar la búsqueda'));
+    } finally {
+      setBuscando(false);
+    }
     setBuscarPorAplicado(buscarPor);
     setValorBusquedaAplicado(valorBusqueda);
     setFechaDesdeAplicado(fechaDesde);
@@ -250,6 +178,12 @@ export function Acuerdos() {
     setMostrarResultados(true);
     setPaginaActual(1);
   };
+
+  // Al entrar se muestran los registros creados hoy.
+  useEffect(() => {
+    handleBuscar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Aplicar filtros de columna para selects
   const toggleFiltroColumna = (columna: keyof FiltrosColumna, valor: string) => {
@@ -279,30 +213,7 @@ export function Acuerdos() {
 
   // Filtrar acuerdos - Usa los estados APLICADOS (no los del formulario)
   const acuerdosFiltrados = useMemo(() => {
-    let resultados = todosLosAcuerdos;
-
-    // Aplicar búsqueda principal con valores aplicados
-    if (mostrarResultados) {
-      if (buscarPorAplicado === 'fechaCreacion') {
-        if (fechaDesdeAplicado) {
-          resultados = resultados.filter(a => a.fechaCreacion >= fechaDesdeAplicado);
-        }
-        if (fechaHastaAplicado) {
-          resultados = resultados.filter(a => a.fechaCreacion <= fechaHastaAplicado);
-        }
-      } else if (valorBusquedaAplicado) {
-        const valorLower = valorBusquedaAplicado.toLowerCase();
-        resultados = resultados.filter(a => {
-          const campo = a[buscarPorAplicado as keyof Acuerdo];
-          return String(campo).toLowerCase().includes(valorLower);
-        });
-      }
-
-      // Filtrar por productos seleccionados (valores aplicados)
-      if (productosSeleccionadosAplicado.length > 0) {
-        resultados = resultados.filter(a => productosSeleccionadosAplicado.includes(a.producto));
-      }
-    }
+    let resultados = acuerdos;
 
     // Aplicar filtros de columna (Select con arrays)
     if (filtrosColumna.producto.length > 0) {
@@ -343,7 +254,7 @@ export function Acuerdos() {
     }
 
     return resultados;
-  }, [todosLosAcuerdos, mostrarResultados, buscarPorAplicado, valorBusquedaAplicado, fechaDesdeAplicado, fechaHastaAplicado, productosSeleccionadosAplicado, filtrosColumna]);
+  }, [acuerdos, filtrosColumna]);
 
   // Calcular paginación
   const totalPaginas = Math.ceil(acuerdosFiltrados.length / registrosPorPagina);
@@ -351,20 +262,9 @@ export function Acuerdos() {
   const indiceFin = indiceInicio + registrosPorPagina;
   const acuerdosPaginados = acuerdosFiltrados.slice(indiceInicio, indiceFin);
 
-  // Formatear moneda
-  const formatearMoneda = (valor: number) => {
-    return new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0,
-    }).format(valor);
-  };
-
-  // Formatear fecha
-  const formatearFecha = (fecha: string) => {
-    const [year, month, day] = fecha.split('-');
-    return `${day}/${month}/${year}`;
-  };
+  // Formatear moneda y fecha
+  const formatearMoneda = (valor: number, moneda = 'PEN') => formatearMonedaBase(valor, moneda);
+  const formatearFecha = (fecha: string) => formatearFechaBase(fecha);
 
   // Función para abrir el modal de edición
   const abrirEdicionAcuerdo = (acuerdo: Acuerdo) => {
@@ -389,6 +289,7 @@ export function Acuerdos() {
                   <SelectItem value="identificacion">Identificación</SelectItem>
                   <SelectItem value="cuenta">Cuenta</SelectItem>
                   <SelectItem value="nombre">Nombre</SelectItem>
+                  <SelectItem value="telefono">Teléfono</SelectItem>
                   <SelectItem value="fechaCreacion">Fecha Creación</SelectItem>
                 </SelectContent>
               </Select>
@@ -459,17 +360,17 @@ export function Acuerdos() {
                     <div className="max-h-60 overflow-y-auto p-1">
                       {productosActivos.map(producto => (
                         <div
-                          key={producto}
+                          key={producto.idproducto}
                           className="flex items-center px-2 py-0.5.5 cursor-pointer hover:bg-gray-100 rounded-sm"
-                          onClick={() => toggleProducto(producto)}
+                          onClick={() => toggleProducto(producto.idproducto)}
                         >
                           <input
                             type="checkbox"
-                            checked={productosSeleccionados.includes(producto)}
+                            checked={productosSeleccionados.includes(producto.idproducto)}
                             onChange={() => {}}
                             className="mr-2"
                           />
-                          <span className="text-sm">{producto}</span>
+                          <span className="text-sm">{producto.nombre}</span>
                         </div>
                       ))}
                     </div>
@@ -480,9 +381,9 @@ export function Acuerdos() {
 
             {/* Botón Buscar */}
             <div className="w-32">
-              <Button size="sm" onClick={handleBuscar} className="w-full h-7 text-xs px-3">
+              <Button size="sm" onClick={handleBuscar} disabled={buscando} className="w-full h-7 text-xs px-3">
                 <Search className="w-3 h-3 mr-1" />
-                Buscar
+                {buscando ? 'Buscando...' : 'Buscar'}
               </Button>
             </div>
           </div>
@@ -714,7 +615,7 @@ export function Acuerdos() {
                       </td>
                       <td className="border border-slate-300 px-2 py-1 text-xs text-right">
                         <div className="truncate">
-                          {formatearMoneda(acuerdo.montoAcuerdo)}
+                          {formatearMoneda(acuerdo.montoAcuerdo, acuerdo.moneda)}
                         </div>
                       </td>
                       <td className="border border-slate-300 px-2 py-1 text-xs text-center">
@@ -795,7 +696,8 @@ export function Acuerdos() {
       <ModalEdicionAcuerdo
         open={modalEdicionAbierto}
         onOpenChange={setModalEdicionAbierto}
-        acuerdo={acuerdoSeleccionado}
+        idacuerdo={acuerdoSeleccionado?.id ?? null}
+        onActualizado={handleBuscar}
       />
     </div>
   );

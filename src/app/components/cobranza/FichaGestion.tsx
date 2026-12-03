@@ -275,6 +275,8 @@ export function FichaGestion() {
   const [comentarioReactivar, setComentarioReactivar] = useState('');
   const [modalSoloLectura, setModalSoloLectura] = useState(false);
   const fichaLiberada = useRef(false);
+  // Agendamiento que origino la apertura (?idagenda=): se completa con la primera gestion.
+  const idagendaOrigen = useRef<string | null>(new URLSearchParams(window.location.search).get('idagenda'));
 
   // Resetear formularios al cambiar de pestaña
   useEffect(() => {
@@ -841,7 +843,10 @@ export function FichaGestion() {
         idrazonnopago: tipo === 'CD' ? cdRazonNoPago || null : null,
         idvinculo: tipo === 'CI' ? ciVinculoCliente || null : null,
         agenda: tipo !== 'NOC' ? agendaPendiente : null,
+        // La ficha abierta desde Agendamiento cierra ese agendamiento.
+        idagenda: idagendaOrigen.current ?? undefined,
       });
+      idagendaOrigen.current = null;
       toast.success(
         agendaPendiente && tipo !== 'NOC'
           ? 'Gestión y agendamiento registrados correctamente'
