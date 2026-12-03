@@ -10,6 +10,9 @@ import {
   FileText,
   Calculator,
   Settings,
+  BarChart3,
+  ListTodo,
+  Table2,
   LogOut,
   Menu,
 } from 'lucide-react';
@@ -23,6 +26,9 @@ const iconMap: Record<string, any> = {
   FileText,
   Calculator,
   Settings,
+  BarChart3,
+  ListTodo,
+  Table2,
 };
 
 export function Layout() {

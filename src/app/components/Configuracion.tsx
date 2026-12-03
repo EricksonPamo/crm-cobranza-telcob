@@ -6,7 +6,9 @@ import { Base } from './configuracion/Base';
 import { CargueModule } from './configuracion/Cargue';
 import { Plantilla } from './configuracion/Plantilla';
 import { Tipificacion } from './configuracion/Tipificacion';
-import { Building2, Package, Database, Upload, FileText, Tags } from 'lucide-react';
+import { SegmentacionCartera } from './configuracion/SegmentacionCartera';
+import { SegmentoUsuario } from './configuracion/SegmentoUsuario';
+import { Building2, Package, Database, Upload, FileText, Tags, Layers, UsersRound } from 'lucide-react';
 
 export function Configuracion() {
   const [activeTab, setActiveTab] = useState('empresa');
@@ -19,6 +21,8 @@ export function Configuracion() {
       case 'cargue': return <CargueModule />;
       case 'plantilla': return <Plantilla />;
       case 'tipificacion': return <Tipificacion />;
+      case 'segmentacion': return <SegmentacionCartera />;
+      case 'segmento-usuario': return <SegmentoUsuario />;
       default: return <Empresa />;
     }
   };
@@ -35,13 +39,15 @@ export function Configuracion() {
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="grid w-full grid-cols-6 lg:w-auto bg-gray-300 p-1">
+        <TabsList className="grid w-full grid-cols-8 lg:w-auto bg-gray-300 p-1">
           <TabsTrigger value="empresa" className="gap-1.5 data-[state=active]:bg-white"><Building2 className="w-4 h-4" />Empresa</TabsTrigger>
           <TabsTrigger value="producto" className="gap-1.5 data-[state=active]:bg-white"><Package className="w-4 h-4" />Producto</TabsTrigger>
           <TabsTrigger value="base" className="gap-1.5 data-[state=active]:bg-white"><Database className="w-4 h-4" />Base</TabsTrigger>
           <TabsTrigger value="cargue" className="gap-1.5 data-[state=active]:bg-white"><Upload className="w-4 h-4" />Cargue</TabsTrigger>
           <TabsTrigger value="plantilla" className="gap-1.5 data-[state=active]:bg-white"><FileText className="w-4 h-4" />Plantilla</TabsTrigger>
           <TabsTrigger value="tipificacion" className="gap-1.5 data-[state=active]:bg-white"><Tags className="w-4 h-4" />Tipificación</TabsTrigger>
+          <TabsTrigger value="segmentacion" className="gap-1.5 data-[state=active]:bg-white"><Layers className="w-4 h-4" />Segmentación</TabsTrigger>
+          <TabsTrigger value="segmento-usuario" className="gap-1.5 data-[state=active]:bg-white"><UsersRound className="w-4 h-4" />Segmento Usuario</TabsTrigger>
         </TabsList>
 
         <div className="space-y-6">

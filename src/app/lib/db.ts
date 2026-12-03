@@ -1959,3 +1959,288 @@ export async function saveProductoConfig(
 ) {
   return apiPut<{ success: boolean }>(`/productos/${idproducto}/config`, data);
 }
+
+// ---------- Indicadores (dashboard operativo) ----------
+
+export interface IndicadoresFiltros {
+  desde: string;
+  hasta: string;
+  idusuario?: string;
+  idproducto?: string;
+  idbase?: string;
+}
+
+export interface IndicadorComparativo {
+  idusuario: string;
+  agente: string;
+  q_gest: number;
+  q_cef: number;
+  q_tre: number;
+  q_noc: number;
+  pct_cef: number;
+  q_pdp: number;
+  monto_pdp: number;
+  q_pago: number;
+  monto_pago: number;
+}
+
+export interface IndicadorMetas {
+  gestiones: number;
+  cef: number;
+  compromisos: number;
+  monto_compromisos: number;
+  monto_pagos: number;
+}
+
+export interface Indicadores {
+  periodo: { desde: string; hasta: string };
+  kpis: {
+    clientes_gestionados: number;
+    gestiones: number;
+    contacto_directo: number;
+    cef: number;
+    compromisos: number;
+    monto_compromisos: number;
+    pagos_confirmados: number;
+    monto_pagos_confirmados: number;
+    monto_recaudo: number;
+  };
+  contactabilidad: { cef: number; tre: number; noc: number; total: number };
+  pdpPorDia: { dia: string; pagado: number; sin_pagar: number }[];
+  rendimientoPorDia: { dia: string; gestiones: number; cef: number; compromisos: number }[];
+  comparativo: IndicadorComparativo[];
+  metas: { dias: number; agentes: number; meta: IndicadorMetas; real: IndicadorMetas };
+}
+
+export interface IndicadoresHora {
+  dia: string;
+  rendimiento: { hora: number; gestiones: number; cef: number; compromisos: number }[];
+  pdp: { hora: number; pagado: number; sin_pagar: number }[];
+}
+
+export async function getIndicadores(filtros: IndicadoresFiltros) {
+  return apiFetch<Indicadores>(`/indicadores${qs(filtros as unknown as Record<string, ValorFiltro>)}`);
+}
+
+export async function getIndicadoresHora(filtros: Omit<IndicadoresFiltros, 'desde' | 'hasta'> & { dia: string }) {
+  return apiFetch<IndicadoresHora>(`/indicadores/hora${qs(filtros as unknown as Record<string, ValorFiltro>)}`);
+}
+
+// ---------- Resultados por base ----------
+
+export interface ResultadoFila {
+  grupo: string;
+  cuentas?: number;
+  clientes: number;
+  deuda?: number;
+  gestionadas: number;
+  sin_gestion?: number;
+  gestiones: number;
+  contactadas: number;
+  con_tercero: number;
+  no_contactadas: number;
+  con_acuerdo_vigente?: number;
+  compromisos: number;
+  monto_compromisos: number;
+  monto_pagos: number;
+  monto_recaudo?: number;
+}
+
+export interface Resultados {
+  base: { idbase: string; nombre: string; idproducto: string; producto: string; fechacreacion: string; estado: string };
+  agrupar: 'segmento' | 'agente';
+  filas: ResultadoFila[];
+  actualizado: string;
+}
+
+export async function getResultados(idbase: string, agrupar: 'segmento' | 'agente') {
+  return apiFetch<Resultados>(`/resultados${qs({ idbase, agrupar })}`);
+}
+
+// ---------- Segmentos ----------
+
+export interface Segmento {
+  idsegmento: string;
+  nombre: string;
+  descripcion: string | null;
+  estado: string;
+  fechacreacion: string;
+  usuarios: number;
+  identificaciones: number;
+}
+
+export async function getSegmentos(todos = false) {
+  return apiFetch<Segmento[]>(`/segmentos${todos ? '?estado=todos' : ''}`);
+}
+
+export async function createSegmento(data: { nombre: string; descripcion?: string }) {
+  return apiPost<Segmento>('/segmentos', data);
+}
+
+export async function updateSegmento(id: string, data: { nombre?: string; descripcion?: string; estado?: string }) {
+  return apiPut<Segmento>(`/segmentos/${id}`, data);
+}
+
+export interface CarteraSegmentoResumen {
+  base: { idbase: string; nombre: string; idproducto: string; identificaciones: number };
+  segmentadas: number;
+  porSegmento: { idsegmento: string; nombre: string; identificaciones: number }[];
+  lotes: { lote: string; fecha: string; usuario: string; filas: number; vigentes: number }[];
+}
+
+export interface CarteraSegmentoFila {
+  idcarterasegmento: string;
+  identificacion: string;
+  idsegmento: string;
+  segmento: string;
+  fechacreacion: string;
+  usuario: string;
+  nombrecompleto: string | null;
+}
+
+export interface CarteraSegmentoCarga {
+  lote: string | null;
+  cargadas: number;
+  noEncontradas: number;
+  ejemplosNoEncontradas: string[];
+  segmentosCreados: string[];
+  errores: string[];
+}
+
+export async function getCarteraSegmentoResumen(idbase: string) {
+  return apiFetch<CarteraSegmentoResumen>(`/cartera-segmento/resumen${qs({ idbase })}`);
+}
+
+export async function getCarteraSegmento(filtros: { idbase: string; idsegmento?: string; identificacion?: string; limit?: number; cursor?: string | null }) {
+  return apiFetch<Pagina<CarteraSegmentoFila>>(`/cartera-segmento${qs(filtros as Record<string, ValorFiltro>)}`);
+}
+
+export async function cargarCarteraSegmento(data: {
+  idbase: string;
+  crearSegmentos: boolean;
+  filas: { identificacion: string; segmento: string }[];
+}) {
+  return apiPost<CarteraSegmentoCarga>('/cartera-segmento/cargar', data);
+}
+
+export async function revertirLoteSegmento(lote: string) {
+  return apiDelete<{ success: boolean; revertidas: number }>(`/cartera-segmento/lote/${lote}`);
+}
+
+export async function quitarCarteraSegmento(id: string) {
+  return apiDelete<{ success: boolean }>(`/cartera-segmento/${id}`);
+}
+
+export interface UsuarioSegmento {
+  idusuario: string;
+  username: string;
+  nombre_completo: string;
+  tipo_usuario: string;
+  estado: string;
+  idsegmento: string | null;
+  segmento: string | null;
+  fechainicio: string | null;
+  motivo: string | null;
+  cambios: number;
+}
+
+export interface UsuarioSegmentoHistorial {
+  idusuariosegmento: string;
+  idsegmento: string;
+  segmento: string;
+  fechainicio: string;
+  fechafin: string | null;
+  vigente: boolean;
+  motivo: string | null;
+  asignadopor: string;
+}
+
+export async function getUsuariosSegmento() {
+  return apiFetch<UsuarioSegmento[]>('/usuario-segmento');
+}
+
+export async function getHistorialSegmentoUsuario(idusuario: string) {
+  return apiFetch<UsuarioSegmentoHistorial[]>(`/usuario-segmento/${idusuario}/historial`);
+}
+
+export async function asignarSegmentoUsuario(idusuario: string, data: { idsegmento: string | null; motivo: string }) {
+  return apiPut<{ success: boolean }>(`/usuario-segmento/${idusuario}`, data);
+}
+
+// ---------- Tareas ----------
+
+export interface Tarea {
+  idtarea: string;
+  idproducto: string;
+  producto: string;
+  idbase: string;
+  base: string;
+  nombre: string;
+  descripcion: string | null;
+  fechainicio: string;
+  fechafin: string;
+  estado: string;
+  fechacreacion: string;
+  creadopor: string;
+  situacion: 'Programada' | 'En curso' | 'Finalizada' | 'Anulada';
+  identificaciones: number;
+  gestionadas: number;
+  usuarios: { id: string; nombre: string }[];
+}
+
+export interface TareaDetalleFila {
+  identificacion: string;
+  idcuenta: string | null;
+  nombrecompleto: string | null;
+  cuentas: number | null;
+  deudatotal: string | null;
+  ultima_gestion: string | null;
+  ultima_tipificacion: string | null;
+  gestionado_por: string | null;
+  gestiones: number;
+}
+
+export interface TareaCarga {
+  agregadas: number;
+  repetidas?: number;
+  noEncontradas: number;
+  ejemplosNoEncontradas: string[];
+}
+
+export async function getTareas(filtros: { idproducto?: string; idbase?: string; anuladas?: boolean } = {}) {
+  return apiFetch<Tarea[]>(
+    `/tareas${qs({ idproducto: filtros.idproducto, idbase: filtros.idbase, anuladas: filtros.anuladas ? '1' : undefined })}`
+  );
+}
+
+export async function getTarea(idtarea: string) {
+  return apiFetch<{ tarea: Tarea; detalle: TareaDetalleFila[] }>(`/tareas/${idtarea}`);
+}
+
+export async function createTarea(data: {
+  idproducto: string;
+  idbase: string;
+  nombre: string;
+  descripcion?: string;
+  fechainicio: string;
+  fechafin: string;
+  usuarios: string[];
+  identificaciones: string[];
+}) {
+  return apiPost<TareaCarga & { idtarea: string }>('/tareas', data);
+}
+
+export async function updateTarea(
+  idtarea: string,
+  data: { nombre?: string; descripcion?: string; fechainicio?: string; fechafin?: string; usuarios?: string[]; estado?: string }
+) {
+  return apiPut<{ success: boolean }>(`/tareas/${idtarea}`, data);
+}
+
+export async function agregarIdentificacionesTarea(idtarea: string, identificaciones: string[]) {
+  return apiPost<TareaCarga>(`/tareas/${idtarea}/identificaciones`, { identificaciones });
+}
+
+export async function quitarIdentificacionTarea(idtarea: string, identificacion: string) {
+  return apiDelete<{ success: boolean }>(`/tareas/${idtarea}/identificaciones/${encodeURIComponent(identificacion)}`);
+}

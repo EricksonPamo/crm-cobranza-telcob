@@ -16,6 +16,9 @@ import cuentas from './cuentas.js';
 import gestiones from './gestiones.js';
 import acuerdos from './acuerdos.js';
 import operacion from './operacion.js';
+import segmentos from './segmentos.js';
+import tareas from './tareas.js';
+import indicadores from './indicadores.js';
 
 const router = Router();
 
@@ -47,5 +50,8 @@ router.use('/', cuentas);
 router.use('/', gestiones);
 router.use('/', acuerdos);
 router.use('/', operacion);
+router.use('/', segmentos);
+router.use('/', tareas);
+router.use('/', indicadores);
 
 export default router;

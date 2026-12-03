@@ -9,6 +9,9 @@ import {
   FileText,
   Calculator,
   Settings,
+  BarChart3,
+  ListTodo,
+  Table2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
@@ -20,6 +23,9 @@ const iconMap: Record<string, any> = {
   FileText,
   Calculator,
   Settings,
+  BarChart3,
+  ListTodo,
+  Table2,
 };
 
 export function Dashboard() {
