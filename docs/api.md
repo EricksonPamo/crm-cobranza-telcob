@@ -53,9 +53,14 @@ GET    /api/empresas                 POST/PUT/DELETE  (admin)
 GET    /api/productos                POST/PUT/DELETE  (admin)
 GET    /api/bases                    POST/PUT/DELETE  (admin+supervisor)
 PUT    /api/bases/:id/cargue-gestionar
-GET    /api/usuarios                 POST/PUT/DELETE  (admin)
+GET    /api/usuarios                 POST/PUT/DELETE  (admin)  ?estado=activo|inactivo
 PUT    /api/usuarios/:id/password    reseteo por administrador
+GET    /api/productos/:id/config     PUT  cronómetro de la Ficha, fichas abiertas,
+                                     reprogramación, metas, tipos y permisos finos
 ```
+
+`DELETE /api/usuarios/:id` desactiva (el usuario conserva su historial de gestiones).
+Usuario y email son únicos; el teléfono, si viene, tiene 9 dígitos.
 
 Catálogos de solo lectura: `/cargue-tipos`, `/origenes`, `/retiro-tipos`, `/tablas`,
 `/dato-tipos`, `/ficha-tipo-dato`, `/ficha-segmento`, `/vinculos`, `/razon-nopago`,
@@ -89,7 +94,7 @@ POST   /api/retiros/preview    ·  /api/retiros/upload
 
 ```
 GET    /api/tipificacion                     POST / PUT / DELETE
-GET    /api/tipificacion/producto/:idproducto
+GET    /api/tipificacion/producto/:idproducto   ?inactivas=1 (pantalla de configuración)
 POST   /api/tipificacion/import              CSV
 GET    /api/tipificacion-razonnopago/:id     POST
 GET    /api/tipificacion-vinculo/:id         POST
@@ -134,6 +139,44 @@ POST   /api/cola/cargar
 POST   /api/asignaciones         asignación masiva de cartera
 GET    /api/dashboard/resumen    lee el rollup, no escanea gestion
 ```
+
+### Implementaciones
+
+```
+GET    /api/indicadores          ?desde&hasta&idusuario|todos&idproducto&idbase  (máx. 93 días)
+GET    /api/indicadores/hora     ?dia&...            detalle por hora de un día
+GET    /api/resultados           ?idbase&agrupar=segmento|agente
+
+GET    /api/segmentos            POST / PUT            catálogo (admin+supervisor)
+GET    /api/cartera-segmento/resumen   ?idbase
+GET    /api/cartera-segmento     ?idbase&idsegmento&identificacion   paginado
+POST   /api/cartera-segmento/cargar    { idbase, filas:[{identificacion, segmento}], crearSegmentos }
+DELETE /api/cartera-segmento/lote/:lote          revierte una carga
+DELETE /api/cartera-segmento/:id
+GET    /api/usuario-segmento                     usuarios con su segmento vigente
+GET    /api/usuario-segmento/:idusuario/historial
+PUT    /api/usuario-segmento/:idusuario          { idsegmento|null, motivo }
+
+GET    /api/tareas               ?idproducto&idbase&anuladas=1   (Cobrador: solo las suyas)
+GET    /api/tareas/:id           tarea + identificaciones con su avance
+POST   /api/tareas               { idproducto, idbase, nombre, fechainicio, fechafin,
+                                   usuarios[], identificaciones[] }
+PUT    /api/tareas/:id           nombre, descripción, ventana, usuarios, estado
+POST   /api/tareas/:id/identificaciones
+DELETE /api/tareas/:id/identificaciones/:identificacion
+```
+
+Definiciones de los indicadores: **CEF** (contacto efectivo) = CD, PP, CV, PA o PAG;
+**TRE** = contacto con tercero (CI); **NOC** = no contacto; **PDP** = acuerdos y
+pre-acuerdos creados por el agente. *Pagos confirmados* son los registrados en las
+cuotas; *recaudo* son los pagos del cargue del banco sobre cuentas con acuerdo del
+agente. Las metas son las diarias del producto (`producto_config`) multiplicadas
+por los días transcurridos del periodo (y por agente si se ven todos). El
+cumplimiento del PDP por hora agrupa las cuotas que vencen ese día según la hora
+en que se negociaron.
+
+Las identificaciones de una carga de segmentación o de una tarea se validan contra
+la base: las que no están se informan y no se cargan.
 
 ## Errores
 

@@ -161,6 +161,22 @@ El modelo soporta los dos regímenes a la vez.
 Los agentes (`tipo_usuario = 'Cobrador'`) solo ven su propia cartera: el filtro se
 aplica en el servidor, no en el cliente.
 
+## Segmentos y tareas
+
+Migración `023_segmentos_tareas`.
+
+- **`segmento`** — catálogo compartido por cartera y usuarios.
+- **`cartera_segmento`** — una etiqueta por identificación dentro de una base. Índice
+  único parcial sobre las vigentes: cargar de nuevo reemplaza la etiqueta anterior.
+  Cada carga tiene un `lote` para poder revertirla completa.
+- **`usuario_segmento`** — historial: una fila por asignación con `fechainicio`,
+  `fechafin`, `motivo` y quién asignó; índice único parcial `WHERE vigente`, así
+  un usuario está en un solo segmento a la vez.
+- **`tarea`**, **`tarea_usuario`**, **`tarea_detalle`** — la lista de
+  identificaciones de una base, los usuarios asignados y la ventana de tiempo. El
+  avance no se guarda: se calcula con las gestiones registradas sobre esas
+  identificaciones dentro de la ventana.
+
 ## Telefonía
 
 `llamada` está desacoplada de `gestion` mediante `gestion.idllamada`, opcional y sin
@@ -184,6 +200,10 @@ npm run seed             # catálogos iniciales (idempotente)
 | `017_nucleo_cobranza` | Las 16 tablas del módulo Cobranza, particiones, triggers y procedimientos |
 | `018_indices` | Índices compuestos, `pg_trgm`, estadísticas extendidas y limpieza |
 | `019`–`021` | Tres índices que salieron de medir, no de suponer (ver abajo) |
+| `022_configuracion_operativa` | `producto_config`, permisos finos, pagos en el rollup |
+| `023_segmentos_tareas` | Segmentación de cartera y usuarios, tareas |
+| `024_retiro_valor_texto` | `retiro.valor` como texto |
+| `025_usuario_telefono` | `perfiles_usuario.telefono` |
 
 Nunca edites una migración ya aplicada: el runner compara checksums y aborta.
 
