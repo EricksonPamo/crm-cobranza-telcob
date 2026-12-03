@@ -32,6 +32,7 @@ npm run dev:all          # levanta API (3001) + cliente (5173)
 | `npm run smoke` | Prueba de humo del API: sesión, roles y regresión de endpoints |
 | `npm run flujo` | Recorre el ciclo completo de un agente y valida las reglas de negocio |
 | `npm run carga` | Prueba de carga con 200 agentes concurrentes |
+| `npm run datos-prueba -- --confirmar` | **Borra toda la base** y carga datos simulados coherentes (ver `docs/datos-prueba.md`) |
 
 Las tres pruebas necesitan el API levantado (`npm run server`) y los usuarios de
 `seeds/003_passwords_dev.sql`. `npm run flujo` deja datos: úsala en desarrollo.

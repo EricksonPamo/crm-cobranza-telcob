@@ -29,3 +29,6 @@ dist-ssr
 .env.*.local
 # Adjuntos de acuerdos subidos al API
 uploads/
+
+# Respaldos locales de la base (pg_dump)
+respaldos/
