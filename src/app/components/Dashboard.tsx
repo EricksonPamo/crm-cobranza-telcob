@@ -14,6 +14,16 @@ import {
   Table2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
+import { useEffect, useState } from 'react';
+import { getResumenDashboard, type ResumenDashboard } from '../lib/db';
+import { formatearMoneda } from '../lib/formato';
+
+const nf = new Intl.NumberFormat('es-PE');
+
+/** Monto con su moneda si la cartera tiene una sola; si mezcla monedas, sin simbolo. */
+function monto(valor: number, monedas: string[]) {
+  return monedas.length === 1 ? formatearMoneda(valor, monedas[0]) : nf.format(Math.round(valor));
+}
 
 const iconMap: Record<string, any> = {
   LayoutDashboard,
@@ -31,6 +41,21 @@ const iconMap: Record<string, any> = {
 export function Dashboard() {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
+
+  const [resumen, setResumen] = useState<ResumenDashboard | null>(null);
+
+  useEffect(() => {
+    getResumenDashboard().then(setResumen).catch(() => setResumen(null));
+  }, []);
+
+  const cartera = resumen?.cartera;
+  const deuda = Number(cartera?.deuda_total ?? 0);
+  const monedas = cartera?.monedas ?? [];
+  const recuperado = resumen?.recupero.mes_actual ?? 0;
+  // Tasa del mes sobre la deuda vigente; la del mes anterior, mismo tramo de dias.
+  const tasa = deuda > 0 ? (recuperado / deuda) * 100 : 0;
+  const tasaAnterior = deuda > 0 ? ((resumen?.recupero.mes_anterior ?? 0) / deuda) * 100 : 0;
+  const variacion = tasa - tasaAnterior;
 
   const availableModules = modulesPermissions.filter((module) =>
     currentUser?.rol ? module.rolesPermitidos.includes(currentUser.rol) : false
@@ -84,8 +109,10 @@ export function Dashboard() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-3xl font-semibold text-gray-900">245</p>
-            <p className="text-sm text-green-600 mt-1">+12% este mes</p>
+            <p className="text-3xl font-semibold text-gray-900">{cartera ? nf.format(cartera.clientes) : '—'}</p>
+            <p className="text-sm text-gray-600 mt-1">
+              {cartera ? `${nf.format(cartera.cuentas)} cuentas activas · ${nf.format(cartera.sin_gestionar)} sin gestionar` : 'Cargando...'}
+            </p>
           </CardContent>
         </Card>
 
@@ -96,8 +123,10 @@ export function Dashboard() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-3xl font-semibold text-gray-900">$125,450</p>
-            <p className="text-sm text-gray-600 mt-1">68 casos activos</p>
+            <p className="text-3xl font-semibold text-gray-900">{cartera ? monto(deuda, monedas) : '—'}</p>
+            <p className="text-sm text-gray-600 mt-1">
+              {cartera ? `${nf.format(cartera.con_acuerdo)} casos con acuerdo vigente` : 'Cargando...'}
+            </p>
           </CardContent>
         </Card>
 
@@ -108,8 +137,12 @@ export function Dashboard() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-3xl font-semibold text-gray-900">78.5%</p>
-            <p className="text-sm text-green-600 mt-1">+5.2% este mes</p>
+            <p className="text-3xl font-semibold text-gray-900">{resumen ? `${tasa.toFixed(1)}%` : '—'}</p>
+            <p className={`text-sm mt-1 ${!resumen || variacion === 0 ? 'text-gray-600' : variacion > 0 ? 'text-green-600' : 'text-red-600'}`}>
+              {resumen
+                ? `${monto(recuperado, monedas)} este mes · ${variacion >= 0 ? '+' : ''}${variacion.toFixed(1)} pts vs mes anterior`
+                : 'Cargando...'}
+            </p>
           </CardContent>
         </Card>
       </div>

@@ -1818,10 +1818,14 @@ export interface ResumenDashboard {
   }[];
   cartera: {
     cuentas: number;
+    clientes: number;
     deuda_total: string;
+    monedas: string[];
     con_acuerdo: number;
     sin_gestionar: number;
   };
+  /** Recuperado del mes en curso y del mismo tramo del mes anterior. */
+  recupero: { mes_actual: number; mes_anterior: number };
 }
 
 export async function getResumenDashboard(filtros: {
