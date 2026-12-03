@@ -1606,3 +1606,47 @@ export async function sincronizarCargue(idcargue: number) {
     {}
   );
 }
+// ---------- Cuentas (pantalla Clientes) ----------
+
+export interface CuentaGestion {
+  idcuenta: string;
+  idproducto: string;
+  idbase: string;
+  identificacion: string;
+  cuenta: string;
+  tipodocumento: string | null;
+  nombrecompleto: string | null;
+  producto_nombre: string | null;
+  subproducto: string | null;
+  moneda: string | null;
+  deudatotal: string | null;
+  interes: string | null;
+  diasmora: number | null;
+  fechacastigo: string | null;
+  total_gestiones: number;
+  fecha_ultima_gestion: string | null;
+  fecha_mejor_gestion: string | null;
+  idpersona: string | null;
+  estado: string;
+  producto: string;
+  ultima_gestion: string | null;
+  mejor_gestion: string | null;
+  idagente: string | null;
+  agente: string | null;
+}
+
+export interface FiltrosCuentas {
+  identificacion?: string;
+  cuenta?: string;
+  nombre?: string;
+  estado?: string;
+}
+
+/** GET /api/cuentas: busqueda de la pantalla Clientes (una fila por cuenta). */
+export async function buscarCuentas(filtros: FiltrosCuentas) {
+  const params = new URLSearchParams();
+  for (const [clave, valor] of Object.entries(filtros)) {
+    if (valor) params.set(clave, valor);
+  }
+  return apiFetch<{ datos: CuentaGestion[]; cursor: unknown }>(`/cuentas?${params}`);
+}

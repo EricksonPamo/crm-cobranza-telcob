@@ -22,6 +22,7 @@ import {
 import { FileText, Search, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAcuerdos } from '../context/AcuerdosContext';
+import { buscarCuentas, type CuentaGestion } from '../lib/db';
 
 interface Deuda {
   cuenta: string;
@@ -42,6 +43,7 @@ interface Acuerdo {
 
 interface ClienteProducto {
   id: string;
+  idcuenta: string;
   producto: string;
   identificacion: string;
   cuenta: string;
@@ -53,75 +55,33 @@ interface ClienteProducto {
   estado: 'activo' | 'inactivo';
 }
 
-// Datos simulados para demostración
-const clientesSimulados: ClienteProducto[] = [
-  {
-    id: '1',
-    producto: 'BCP Castigo',
-    identificacion: '1234567890',
-    cuenta: 'TC-001-2024',
-    nombreCliente: 'Juan Carlos Pérez García',
+/** Convierte una fila de GET /api/cuentas al formato de tarjeta (y de la Ficha). */
+function aClienteProducto(c: CuentaGestion): ClienteProducto {
+  const fecha = (v: string | null) => (v ? new Date(v).toLocaleDateString('es-PE') : '');
+  const gestion = (f: string | null, r: string | null) =>
+    f || r ? [fecha(f), r].filter(Boolean).join(' - ') : 'Sin gestiones';
+  return {
+    id: c.idcuenta,
+    idcuenta: c.idcuenta,
+    producto: c.producto,
+    identificacion: c.identificacion,
+    cuenta: c.cuenta,
+    nombreCliente: c.nombrecompleto ?? '',
     deudas: [
-      { cuenta: 'TC-001-2024', producto: 'Tarjeta Crédito', moneda: 'COP', deuda: 2500000, fechaCastigo: '2026-04-15' },
-      { cuenta: 'TC-001-2024', producto: 'Intereses', moneda: 'COP', deuda: 350000, fechaCastigo: '2026-04-15' },
-    ],
-    acuerdos: [
-      { cuenta: 'TC-001-2024', tipoAcuerdo: 'Promesa de Pago', tipificacion: 'PP-001', montoNegociado: 1000000, cuotas: 3, fechaCreacion: '10/03/2026' },
-    ],
-    mejorGestion: '15/02/2026 - Contacto efectivo',
-    ultimaGestion: '10/03/2026 - Promesa de pago acordada',
-    estado: 'activo',
-  },
-  {
-    id: '2',
-    producto: 'Scotiabank Mora',
-    identificacion: '1234567890',
-    cuenta: 'CP-045-2024',
-    nombreCliente: 'Juan Carlos Pérez García',
-    deudas: [
-      { cuenta: 'CP-045-2024', producto: 'Crédito Personal', moneda: 'COP', deuda: 5800000, fechaCastigo: '2026-05-20' },
-      { cuenta: 'CP-045-2024', producto: 'Mora', moneda: 'COP', deuda: 680000, fechaCastigo: '2026-05-20' },
-    ],
-    acuerdos: [
-      { cuenta: 'CP-045-2024', tipoAcuerdo: 'Convenio de Pago', tipificacion: 'CV-002', montoNegociado: 3000000, cuotas: 6, fechaCreacion: '11/03/2026' },
-      { cuenta: 'CP-045-2024', tipoAcuerdo: 'Descuento', tipificacion: 'DS-001', montoNegociado: 500000, cuotas: 1, fechaCreacion: '05/03/2026' },
-    ],
-    mejorGestion: '20/02/2026 - Negociación exitosa',
-    ultimaGestion: '11/03/2026 - Convenio firmado',
-    estado: 'activo',
-  },
-  {
-    id: '3',
-    producto: 'BBVA Vehicular Premium',
-    identificacion: '0987654321',
-    cuenta: 'CV-123-2024',
-    nombreCliente: 'María Fernanda López Rodríguez',
-    deudas: [
-      { cuenta: 'CV-123-2024', producto: 'Crédito Vehicular', moneda: 'COP', deuda: 12500000, fechaCastigo: '2026-06-25' },
-      { cuenta: 'CV-123-2024', producto: 'Seguros', moneda: 'COP', deuda: 450000, fechaCastigo: '2026-06-25' },
+      {
+        cuenta: c.cuenta,
+        producto: c.producto_nombre ?? c.producto,
+        moneda: c.moneda ?? 'PEN',
+        deuda: Number(c.deudatotal ?? 0),
+        fechaCastigo: c.fechacastigo ? c.fechacastigo.slice(0, 10) : '',
+      },
     ],
     acuerdos: [],
-    mejorGestion: '01/03/2026 - Cliente comprometido',
-    ultimaGestion: '08/03/2026 - Solicitud prórroga',
-    estado: 'activo',
-  },
-  {
-    id: '4',
-    producto: 'Interbank Tarjetas',
-    identificacion: '5555666677',
-    cuenta: 'TC-789-2023',
-    nombreCliente: 'Carlos Alberto Ramírez Santos',
-    deudas: [
-      { cuenta: 'TC-789-2023', producto: 'Tarjeta Crédito', moneda: 'COP', deuda: 1800000, fechaCastigo: '2026-07-30' },
-    ],
-    acuerdos: [
-      { cuenta: 'TC-789-2023', tipoAcuerdo: 'Promesa de Pago', tipificacion: 'PP-003', montoNegociado: 600000, cuotas: 2, fechaCreacion: '12/03/2026' },
-    ],
-    mejorGestion: '25/02/2026 - Contacto directo',
-    ultimaGestion: '12/03/2026 - Pago parcial realizado',
-    estado: 'inactivo',
-  },
-];
+    mejorGestion: gestion(c.fecha_mejor_gestion, c.mejor_gestion),
+    ultimaGestion: gestion(c.fecha_ultima_gestion, c.ultima_gestion),
+    estado: c.estado === 'inactivo' ? 'inactivo' : 'activo',
+  };
+}
 
 export function Clientes() {
   const navigate = useNavigate();
@@ -131,18 +91,19 @@ export function Clientes() {
   const [estadoFiltro, setEstadoFiltro] = useState<'activo' | 'inactivo'>('activo');
   const [resultados, setResultados] = useState<ClienteProducto[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
+  const [cargando, setCargando] = useState(false);
+  const [cuentasApi, setCuentasApi] = useState<ClienteProducto[]>([]);
 
   // Estado para el diálogo de confirmación
   const [dialogoAbierto, setDialogoAbierto] = useState(false);
   const [dialogoMismoCliente, setDialogoMismoCliente] = useState(false);
   const [clientePendiente, setClientePendiente] = useState<ClienteProducto | null>(null);
 
-  // Combinar clientes simulados con acuerdos del contexto
+  // Combinar las cuentas del API con los acuerdos del contexto
   const clientesConAcuerdos = useMemo(() => {
     const todosLosAcuerdos = [...acuerdos, ...preAcuerdos];
 
-    // Crear una copia de los clientes simulados
-    const clientesActualizados = clientesSimulados.map(cliente => {
+    const clientesActualizados = cuentasApi.map(cliente => {
       // Buscar acuerdos del contexto para este cliente
       const acuerdosCliente = todosLosAcuerdos
         .filter(a => a.identificacion === cliente.identificacion)
@@ -167,7 +128,11 @@ export function Clientes() {
     });
 
     return clientesActualizados;
-  }, [acuerdos, preAcuerdos]);
+  }, [cuentasApi, acuerdos, preAcuerdos]);
+
+  useEffect(() => {
+    if (hasSearched) setResultados(clientesConAcuerdos);
+  }, [clientesConAcuerdos, hasSearched]);
 
   // Limpiar sessionStorage de fichas al cargar la página
   // Solo limpiar si no hay ficha abierta (para permitir volver a la ficha)
@@ -175,39 +140,31 @@ export function Clientes() {
     // No limpiar automáticamente - el usuario puede volver a Clientes mientras tiene una ficha abierta
   }, []);
 
-  const handleBuscar = () => {
-    if (!valorBusqueda.trim()) {
+  const handleBuscar = async () => {
+    const valor = valorBusqueda.trim();
+    if (!valor) {
       toast.error('Por favor ingrese un valor de búsqueda');
       return;
     }
 
-    // Filtrar clientes según criterios
-    const filtrados = clientesConAcuerdos.filter((cliente) => {
-      // Filtrar por estado
-      if (cliente.estado !== estadoFiltro) return false;
+    setCargando(true);
+    try {
+      const { datos } = await buscarCuentas({ [buscarPor]: valor, estado: estadoFiltro });
+      const filtrados = datos.map(aClienteProducto);
+      setCuentasApi(filtrados);
+      setHasSearched(true);
 
-      // Filtrar por criterio de búsqueda
-      const valorLower = valorBusqueda.toLowerCase().trim();
-
-      switch (buscarPor) {
-        case 'identificacion':
-          return cliente.identificacion.includes(valorBusqueda);
-        case 'cuenta':
-          return cliente.cuenta.toLowerCase().includes(valorLower);
-        case 'nombre':
-          return cliente.nombreCliente.toLowerCase().includes(valorLower);
-        default:
-          return false;
+      if (filtrados.length === 0) {
+        toast.info('No se encontraron resultados para la búsqueda');
+      } else {
+        toast.success(`Se encontraron ${filtrados.length} resultado(s)`);
       }
-    });
-
-    setResultados(filtrados);
-    setHasSearched(true);
-
-    if (filtrados.length === 0) {
-      toast.info('No se encontraron resultados para la búsqueda');
-    } else {
-      toast.success(`Se encontraron ${filtrados.length} resultado(s)`);
+    } catch (e) {
+      setCuentasApi([]);
+      setHasSearched(true);
+      toast.error(e instanceof Error ? e.message : 'No se pudo realizar la búsqueda');
+    } finally {
+      setCargando(false);
     }
   };
 
@@ -217,12 +174,16 @@ export function Clientes() {
     }
   };
 
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0,
-    }).format(value);
+  const formatCurrency = (value: number, moneda = 'PEN') => {
+    try {
+      return new Intl.NumberFormat('es-PE', {
+        style: 'currency',
+        currency: moneda,
+        minimumFractionDigits: 2,
+      }).format(value);
+    } catch {
+      return `${moneda} ${value.toFixed(2)}`;
+    }
   };
 
   // Función para verificar si la ficha realmente está abierta (usando heartbeat)
@@ -377,9 +338,9 @@ export function Clientes() {
 
             {/* Botón Buscar - Fijo a la derecha */}
             <div className="w-40 shrink-0">
-              <Button onClick={handleBuscar} className="w-full h-7 text-xs">
+              <Button onClick={handleBuscar} disabled={cargando} className="w-full h-7 text-xs">
                 <Search className="w-3 h-3 mr-1" />
-                Buscar
+                {cargando ? 'Buscando...' : 'Buscar'}
               </Button>
             </div>
           </div>
@@ -479,7 +440,7 @@ export function Clientes() {
                                     <td className="px-2 py-1 border-r border-gray-200">{deuda.cuenta}</td>
                                     <td className="px-2 py-1 border-r border-gray-200">{deuda.producto}</td>
                                     <td className="px-2 py-1 border-r border-gray-200">{deuda.moneda}</td>
-                                    <td className="px-2 py-1 border-r border-gray-200 text-right font-semibold">{formatCurrency(deuda.deuda)}</td>
+                                    <td className="px-2 py-1 border-r border-gray-200 text-right font-semibold">{formatCurrency(deuda.deuda, deuda.moneda)}</td>
                                     <td className="px-2 py-1 text-right font-semibold">{deuda.fechaCastigo}</td>
                                   </tr>
                                 ))
