@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
-import { toast } from 'sonner';
+import { toast as notificar } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -155,7 +156,7 @@ export function Gestiones() {
     try {
       const { datos, truncado } = await cargarPaginas((cursor) => getGestiones({ ...filtros, cursor } as FiltrosGestiones));
       setGestiones(datos.map(aGestion));
-      if (truncado) toast.info('Se muestran las gestiones más recientes; acote la búsqueda para ver el resto');
+      if (truncado) notificar.info('Se muestran las gestiones más recientes; acote la búsqueda para ver el resto');
       else if (datos.length === 0) toast.info('No se encontraron gestiones');
     } catch (e) {
       setGestiones([]);

@@ -7,16 +7,23 @@ import { Textarea } from '../ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { UsersRound, Plus, Pencil, History, Power, PowerOff, Search } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import {
-  asignarSegmentoUsuario, createSegmento, getHistorialSegmentoUsuario, getSegmentos, getUsuariosSegmento, updateSegmento,
-  type Segmento, type UsuarioSegmento, type UsuarioSegmentoHistorial,
+  asignarSegmentoUsuario, createSegmento, getBasesByProducto, getHistorialSegmentoUsuario, getSegmentos, getUsuariosSegmento, updateSegmento,
+  type Base, type Segmento, type UsuarioSegmento, type UsuarioSegmentoHistorial,
 } from '../../lib/db';
+import { useProductosActivos } from '../../lib/listados';
 import { formatearFechaHora, mensajeError } from '../../lib/formato';
 
 const SIN_SEGMENTO = '__ninguno__';
+const TODOS = '__todos__';
 
 export function SegmentoUsuario() {
+  // Filtro: los segmentos son de un producto y una base.
+  const productos = useProductosActivos();
+  const [idproducto, setIdproducto] = useState('');
+  const [idbase, setIdbase] = useState('');
+  const [bases, setBases] = useState<Base[]>([]);
   const [segmentos, setSegmentos] = useState<Segmento[]>([]);
   const [usuarios, setUsuarios] = useState<UsuarioSegmento[]>([]);
   const [busqueda, setBusqueda] = useState('');
@@ -34,13 +41,26 @@ export function SegmentoUsuario() {
 
   const cargar = useCallback(async () => {
     try {
-      const [s, u] = await Promise.all([getSegmentos(true), getUsuariosSegmento()]);
+      // Sin producto y base elegidos no se muestra ningun segmento.
+      const [s, u] = await Promise.all([
+        idproducto && idbase ? getSegmentos(true, { idproducto, idbase }) : Promise.resolve([] as Segmento[]),
+        getUsuariosSegmento(),
+      ]);
       setSegmentos(s);
       setUsuarios(u);
     } catch (e) {
       toast.error(mensajeError(e, 'No se pudieron cargar los segmentos'));
     }
-  }, []);
+  }, [idproducto, idbase]);
+
+  useEffect(() => {
+    setIdbase('');
+    setBases([]);
+    if (idproducto) getBasesByProducto(idproducto).then((b) => setBases(b.filter((x) => x.estado === 'activo'))).catch(() => undefined);
+  }, [idproducto]);
+
+  const nombreProducto = productos.find((p) => p.idproducto === idproducto)?.nombre ?? '';
+  const nombreBase = bases.find((b) => b.idbase === idbase)?.nombre ?? '';
 
   useEffect(() => {
     cargar();
@@ -60,10 +80,11 @@ export function SegmentoUsuario() {
   const guardarSegmento = async () => {
     if (!segForm) return;
     if (!segForm.nombre.trim()) return toast.error('Ingrese el nombre del segmento');
+    if (!segForm.id && (!idproducto || !idbase)) return toast.warning('Seleccione el producto y la base del segmento.');
     setGuardando(true);
     try {
       if (segForm.id) await updateSegmento(segForm.id, { nombre: segForm.nombre.trim(), descripcion: segForm.descripcion });
-      else await createSegmento({ nombre: segForm.nombre.trim(), descripcion: segForm.descripcion.trim() || undefined });
+      else await createSegmento({ nombre: segForm.nombre.trim(), descripcion: segForm.descripcion.trim() || undefined, idproducto, idbase });
       toast.success(segForm.id ? 'Segmento actualizado' : 'Segmento creado');
       setSegForm(null);
       await cargar();
@@ -83,7 +104,19 @@ export function SegmentoUsuario() {
     }
   };
 
+  const nuevoSegmentoForm = () => {
+    if (!idproducto || !idbase) {
+      toast.warning('Seleccione primero el producto y la base: el segmento nuevo queda asociado a ellos.', { titulo: 'Falta producto y base' });
+      return;
+    }
+    setSegForm({ id: null, nombre: '', descripcion: '' });
+  };
+
   const abrirAsignacion = (u: UsuarioSegmento) => {
+    if (!idproducto || !idbase) {
+      toast.warning('Seleccione primero el producto y la base para ver sus segmentos.', { titulo: 'Falta producto y base' });
+      return;
+    }
     setAsignando(u);
     setNuevoSegmento(u.idsegmento ?? SIN_SEGMENTO);
     setMotivo('');
@@ -108,7 +141,7 @@ export function SegmentoUsuario() {
   };
 
   return (
-    <Card className="border-2 border-sky-400 bg-gray-50">
+    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto">
       <CardHeader>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
@@ -120,12 +153,35 @@ export function SegmentoUsuario() {
           </div>
         </div>
       </CardHeader>
-      <CardContent className="grid grid-cols-1 xl:grid-cols-3 gap-3 text-xs">
+      <CardContent className="space-y-3 text-xs">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="space-y-1">
+            <Label className="text-xs">Producto</Label>
+            <Select value={idproducto || TODOS} onValueChange={(v) => setIdproducto(v === TODOS ? '' : v)}>
+              <SelectTrigger className="!h-7 text-xs border-sky-500 w-48"><SelectValue placeholder="Todos" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={TODOS}>Todos</SelectItem>
+                {productos.map((p) => <SelectItem key={p.idproducto} value={p.idproducto}>{p.nombre}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Base</Label>
+            <Select value={idbase || TODOS} onValueChange={(v) => setIdbase(v === TODOS ? '' : v)} disabled={!idproducto}>
+              <SelectTrigger className="!h-7 text-xs border-sky-500 w-56"><SelectValue placeholder="Todas" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={TODOS}>Todas</SelectItem>
+                {bases.map((b) => <SelectItem key={b.idbase} value={b.idbase}>{b.nombre}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
         {/* Catalogo */}
         <div className="p-3 border-2 border-slate-300 rounded-lg bg-white space-y-2">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-700">Segmentos</h3>
-            <Button size="sm" className="h-7 text-xs" onClick={() => setSegForm({ id: null, nombre: '', descripcion: '' })}>
+            <Button size="sm" className="h-7 text-xs" onClick={nuevoSegmentoForm}>
               <Plus className="w-3.5 h-3.5 mr-1" /> Nuevo
             </Button>
           </div>
@@ -135,7 +191,7 @@ export function SegmentoUsuario() {
             </tr></thead>
             <tbody>
               {segmentos.length === 0 ? (
-                <tr><td colSpan={4} className="text-center py-4 text-slate-400">Sin segmentos</td></tr>
+                <tr><td colSpan={4} className="text-center py-4 text-slate-400">{idbase ? 'La base no tiene segmentos' : 'Seleccione el producto y la base'}</td></tr>
               ) : segmentos.map((s) => (
                 <tr key={s.idsegmento} className={`border-b border-slate-200 ${s.estado !== 'activo' ? 'text-slate-400' : ''}`}>
                   <td className="px-2 py-1" title={s.descripcion ?? ''}>{s.nombre}{s.estado !== 'activo' && ' (inactivo)'}</td>
@@ -174,7 +230,7 @@ export function SegmentoUsuario() {
                   <tr key={u.idusuario} className="border-b border-slate-200 hover:bg-sky-50">
                     <td className="px-2 py-1"><div className="font-medium">{u.nombre_completo}</div><div className="text-[10px] text-slate-400">{u.username}</div></td>
                     <td className="px-2 py-1">{u.tipo_usuario}</td>
-                    <td className="px-2 py-1">{u.segmento ? <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">{u.segmento}</span> : <span className="text-slate-400">Sin segmento</span>}</td>
+                    <td className="px-2 py-1">{u.segmento ? <><span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">{u.segmento}</span>{u.segmento_base && <div className="text-[10px] text-slate-400 mt-0.5">{u.segmento_base}</div>}</> : <span className="text-slate-400">Sin segmento</span>}</td>
                     <td className="px-2 py-1 whitespace-nowrap">{u.fechainicio ? formatearFechaHora(u.fechainicio) : '-'}</td>
                     <td className="px-2 py-1 max-w-40 truncate" title={u.motivo ?? ''}>{u.motivo ?? '-'}</td>
                     <td className="px-2 py-1 text-right">{u.cambios}</td>
@@ -188,6 +244,7 @@ export function SegmentoUsuario() {
             </table>
           </div>
         </div>
+        </div>
       </CardContent>
 
       {/* Crear / editar segmento */}
@@ -195,10 +252,20 @@ export function SegmentoUsuario() {
         <DialogContent className="text-xs max-w-md">
           <DialogHeader className="bg-gradient-to-r from-sky-100 to-indigo-100 -mx-6 -mt-6 px-4 py-2 rounded-t-lg mb-2 border-b border-sky-200">
             <DialogTitle>{segForm?.id ? 'Editar Segmento' : 'Nuevo Segmento'}</DialogTitle>
-            <DialogDescription>Lo comparten la segmentación de cartera y la de usuarios</DialogDescription>
+            <DialogDescription>Lo comparten la segmentación de cartera y la de usuarios de la base</DialogDescription>
           </DialogHeader>
           {segForm && (
             <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">Producto</Label>
+                  <Input value={segForm.id ? (segmentos.find((s) => s.idsegmento === segForm.id)?.producto ?? '-') : nombreProducto} disabled className="h-7 text-xs" />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Base</Label>
+                  <Input value={segForm.id ? (segmentos.find((s) => s.idsegmento === segForm.id)?.base ?? '-') : nombreBase} disabled className="h-7 text-xs" />
+                </div>
+              </div>
               <div className="space-y-1">
                 <Label className="text-xs">Nombre *</Label>
                 <Input value={segForm.nombre} maxLength={100} onChange={(e) => setSegForm({ ...segForm, nombre: e.target.value })} className="h-7 text-xs border-sky-500" />
@@ -221,7 +288,10 @@ export function SegmentoUsuario() {
         <DialogContent className="text-xs max-w-md">
           <DialogHeader className="bg-gradient-to-r from-sky-100 to-indigo-100 -mx-6 -mt-6 px-4 py-2 rounded-t-lg mb-2 border-b border-sky-200">
             <DialogTitle>Cambiar segmento</DialogTitle>
-            <DialogDescription>{asignando?.nombre_completo} · actual: {asignando?.segmento ?? 'Sin segmento'}</DialogDescription>
+            <DialogDescription>
+              {asignando?.nombre_completo} · actual: {asignando?.segmento ? `${asignando.segmento}${asignando.segmento_base ? ` (${asignando.segmento_base})` : ''}` : 'Sin segmento'}
+              {` · segmentos de ${nombreBase}`}
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
             <div className="space-y-1">
@@ -255,12 +325,13 @@ export function SegmentoUsuario() {
           </DialogHeader>
           <table className="w-full border-collapse">
             <thead><tr className="bg-slate-200">
-              {['Segmento', 'Desde', 'Hasta', 'Motivo', 'Asignado por'].map((h) => <th key={h} className="text-left px-2 py-1">{h}</th>)}
+              {['Segmento', 'Base', 'Desde', 'Hasta', 'Motivo', 'Asignado por'].map((h) => <th key={h} className="text-left px-2 py-1">{h}</th>)}
             </tr></thead>
             <tbody>
               {historial.map((h) => (
                 <tr key={h.idusuariosegmento} className={`border-b border-slate-200 ${h.vigente ? 'bg-indigo-50 font-medium' : ''}`}>
                   <td className="px-2 py-1">{h.segmento}{h.vigente && ' (vigente)'}</td>
+                  <td className="px-2 py-1">{h.segmento_base ?? '-'}</td>
                   <td className="px-2 py-1 whitespace-nowrap">{formatearFechaHora(h.fechainicio)}</td>
                   <td className="px-2 py-1 whitespace-nowrap">{h.fechafin ? formatearFechaHora(h.fechafin) : '-'}</td>
                   <td className="px-2 py-1">{h.motivo ?? '-'}</td>

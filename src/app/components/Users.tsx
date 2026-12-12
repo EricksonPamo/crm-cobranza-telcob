@@ -32,7 +32,7 @@ import {
 } from './ui/select';
 import { Badge } from './ui/badge';
 import { Plus, Pencil, Trash2, Search } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast, confirmar } from '@/app/lib/mensajes';
 
 /** Usuario de la pantalla: el del app mas el nombre de acceso. */
 type UsuarioFila = User & { username: string };
@@ -142,7 +142,7 @@ export function Users() {
       toast.error('No puede desactivar su propio usuario');
       return;
     }
-    if (!confirm('¿Está seguro de desactivar este usuario? No podrá iniciar sesión.')) return;
+    if (!(await confirmar('¿Está seguro de desactivar este usuario? No podrá iniciar sesión.'))) return;
     try {
       await deleteUsuario(userId);
       toast.success('Usuario desactivado correctamente');

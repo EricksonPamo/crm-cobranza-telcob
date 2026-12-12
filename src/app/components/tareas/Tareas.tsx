@@ -8,7 +8,7 @@ import { Checkbox } from '../ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Plus, Eye, Upload, Ban, RotateCcw, Trash2, ExternalLink, RefreshCw, Search } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast, confirmar } from '@/app/lib/mensajes';
 import {
   agregarIdentificacionesTarea, bloquearFicha, createTarea, getBasesByProducto, getTarea, getTareas, getUsuarios,
   quitarIdentificacionTarea, updateTarea,
@@ -246,7 +246,7 @@ export function Tareas() {
   };
 
   const quitar = async (identificacion: string) => {
-    if (!detalle || !confirm(`¿Quitar la identificación ${identificacion} de la tarea?`)) return;
+    if (!detalle || !(await confirmar(`¿Quitar la identificación ${identificacion} de la tarea?`))) return;
     try {
       await quitarIdentificacionTarea(detalle.tarea.idtarea, identificacion);
       await Promise.all([cargarDetalle(detalle.tarea.idtarea), cargar(true)]);
@@ -281,7 +281,7 @@ export function Tareas() {
 
   const cambiarEstado = async (tarea: Tarea) => {
     const anular = tarea.estado === 'activo';
-    if (anular && !confirm(`¿Anular la tarea "${tarea.nombre}"? Los usuarios dejarán de verla.`)) return;
+    if (anular && !(await confirmar(`¿Anular la tarea "${tarea.nombre}"? Los usuarios dejarán de verla.`))) return;
     try {
       await updateTarea(tarea.idtarea, { estado: anular ? 'inactivo' : 'activo' });
       toast.success(anular ? 'Tarea anulada' : 'Tarea reactivada');

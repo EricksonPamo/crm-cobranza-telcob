@@ -5,8 +5,8 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Checkbox } from '../ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Layers, Upload, Download, Undo2, Trash2, Search, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { Layers, Upload, Download, Undo2, Trash2, Search, Loader2, FileText } from 'lucide-react';
+import { toast, confirmar } from '@/app/lib/mensajes';
 import {
   cargarCarteraSegmento, getBasesByProducto, getCarteraSegmento, getCarteraSegmentoResumen, getSegmentos,
   quitarCarteraSegmento, revertirLoteSegmento,
@@ -21,7 +21,8 @@ const TODOS = '__todos__';
 function leerCsv(texto: string) {
   const lineas = texto.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
   const sep = (lineas[0]?.match(/;/g)?.length ?? 0) >= (lineas[0]?.match(/,/g)?.length ?? 0) ? ';' : ',';
-  const filas = lineas.map((l) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, '')));
+  // Acepta ="000123" (texto de Excel, conserva los ceros a la izquierda) y "000123".
+  const filas = lineas.map((l) => l.split(sep).map((c) => c.trim().replace(/^=?"(.*)"$/, '$1').trim()));
   if (filas[0] && /^identificaci/i.test(filas[0][0])) filas.shift();
   return filas.map(([identificacion = '', segmento = '']) => ({ identificacion, segmento }));
 }
@@ -45,9 +46,11 @@ export function SegmentacionCartera() {
   const [lista, setLista] = useState<CarteraSegmentoFila[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
 
+  // Los segmentos son de cada base: solo cuentan los de la base elegida.
   useEffect(() => {
-    getSegmentos().then(setSegmentos).catch(() => undefined);
-  }, []);
+    setSegmentos([]);
+    if (idbase) getSegmentos(false, { idbase }).then(setSegmentos).catch(() => undefined);
+  }, [idbase]);
 
   useEffect(() => {
     setIdbase('');
@@ -97,7 +100,18 @@ export function SegmentacionCartera() {
     setFilasCsv([]);
     if (!f) return;
     const lector = new FileReader();
-    lector.onload = () => setFilasCsv(leerCsv(String(lector.result ?? '')));
+    lector.onload = () => {
+      const filas = leerCsv(String(lector.result ?? ''));
+      setFilasCsv(filas);
+      if (filas.length === 0) {
+        toast.warning(`El archivo "${f.name}" no tiene filas de datos. Debe traer IDENTIFICACION;SEGMENTO en cada fila, debajo del encabezado.`);
+      }
+    };
+    lector.onerror = () => {
+      setArchivo(null);
+      if (inputRef.current) inputRef.current.value = '';
+      toast.error(`No se pudo leer el archivo "${f.name}". Si está abierto en Excel, ciérrelo y vuelva a seleccionarlo.`);
+    };
     lector.readAsText(f);
   };
 
@@ -106,9 +120,10 @@ export function SegmentacionCartera() {
 
   const cargar = async () => {
     if (!idbase) return toast.error('Seleccione el producto y la base');
-    if (filasCsv.length === 0) return toast.error('Seleccione un archivo con filas');
+    if (!archivo) return toast.warning('Seleccione el archivo CSV con IDENTIFICACION;SEGMENTO.', { titulo: 'Falta el archivo' });
+    if (filasCsv.length === 0) return toast.warning(`El archivo "${archivo.name}" no tiene filas de datos.`);
     if (nuevosSegmentos.length > 0 && !crearSegmentos) {
-      return toast.error(`Hay segmentos que no existen (${nuevosSegmentos.slice(0, 5).join(', ')}). Marque "Crear segmentos nuevos".`);
+      return toast.error(`Hay segmentos que no existen en esta base (${nuevosSegmentos.slice(0, 5).join(', ')}). Marque "Crear segmentos nuevos".`);
     }
     setCargando(true);
     try {
@@ -121,7 +136,7 @@ export function SegmentacionCartera() {
       setArchivo(null);
       setFilasCsv([]);
       if (inputRef.current) inputRef.current.value = '';
-      setSegmentos(await getSegmentos());
+      setSegmentos(await getSegmentos(false, { idbase }));
       await refrescar();
     } catch (e) {
       toast.error(mensajeError(e, 'No se pudo cargar la segmentación'));
@@ -131,7 +146,7 @@ export function SegmentacionCartera() {
   };
 
   const revertir = async (lote: string) => {
-    if (!confirm('¿Revertir esta carga? Sus identificaciones quedarán sin la etiqueta cargada.')) return;
+    if (!(await confirmar('¿Revertir esta carga? Sus identificaciones quedarán sin la etiqueta cargada.'))) return;
     try {
       const r = await revertirLoteSegmento(lote);
       toast.success(`${r.revertidas} etiqueta(s) revertida(s)`);
@@ -142,7 +157,7 @@ export function SegmentacionCartera() {
   };
 
   const quitar = async (fila: CarteraSegmentoFila) => {
-    if (!confirm(`¿Quitar el segmento de ${fila.identificacion}?`)) return;
+    if (!(await confirmar(`¿Quitar el segmento de ${fila.identificacion}?`))) return;
     try {
       await quitarCarteraSegmento(fila.idcarterasegmento);
       await refrescar();
@@ -162,7 +177,7 @@ export function SegmentacionCartera() {
   };
 
   return (
-    <Card className="border-2 border-sky-400 bg-gray-50">
+    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto">
       <CardHeader>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
@@ -201,17 +216,24 @@ export function SegmentacionCartera() {
             <div className="p-3 border-2 border-slate-300 rounded-lg bg-white space-y-2">
               <h3 className="text-xs font-semibold text-slate-700">Cargar segmentación (IDENTIFICACION;SEGMENTO)</h3>
               <div className="flex flex-wrap items-center gap-3">
-                <input ref={inputRef} type="file" accept=".csv,.txt" onChange={(e) => elegirArchivo(e.target.files?.[0])} className="text-xs" />
-                {archivo && <span className="text-slate-600">{filasCsv.length} fila(s) · {new Set(filasCsv.map((f) => f.segmento)).size} segmento(s)</span>}
+                <input ref={inputRef} type="file" accept=".csv,.txt" onChange={(e) => elegirArchivo(e.target.files?.[0])} className="hidden" />
+                <Button type="button" size="sm" variant="outline" className="h-7 text-xs border-sky-500" onClick={() => inputRef.current?.click()}>
+                  <FileText className="w-3.5 h-3.5 mr-1" /> Seleccionar archivo
+                </Button>
+                <span className="text-xs text-slate-600">
+                  {archivo
+                    ? <><span className="font-medium">{archivo.name}</span> · {filasCsv.length} fila(s) · {new Set(filasCsv.map((f) => f.segmento)).size} segmento(s)</>
+                    : 'Ningún archivo seleccionado'}
+                </span>
                 <label className="flex items-center gap-2 text-xs">
                   <Checkbox checked={crearSegmentos} onCheckedChange={(v) => setCrearSegmentos(!!v)} /> Crear segmentos nuevos
                 </label>
-                <Button size="sm" className="h-7 text-xs" onClick={cargar} disabled={cargando || filasCsv.length === 0}>
+                <Button size="sm" className="h-7 text-xs" onClick={cargar} disabled={cargando}>
                   {cargando ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Upload className="w-3.5 h-3.5 mr-1" />} Cargar
                 </Button>
               </div>
               {nuevosSegmentos.length > 0 && (
-                <p className="text-amber-700">Segmentos que no existen: {nuevosSegmentos.slice(0, 10).join(', ')}{nuevosSegmentos.length > 10 ? '…' : ''}</p>
+                <p className="text-amber-700">Segmentos que no existen en esta base: {nuevosSegmentos.slice(0, 10).join(', ')}{nuevosSegmentos.length > 10 ? '…' : ''}</p>
               )}
               <p className="text-slate-500">La carga reemplaza la etiqueta vigente de cada identificación. Las identificaciones que no están en la base se informan y no se cargan.</p>
             </div>

@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { bloquearFicha, getAgenda, type Agendamiento as AgendamientoApi } from '../../lib/db';
 import { fechaLocal, mensajeError } from '../../lib/formato';
 import { cargarPaginas } from '../../lib/listados';

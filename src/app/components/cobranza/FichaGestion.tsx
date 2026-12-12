@@ -55,7 +55,7 @@ import {
   Tag,
   RotateCcw,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { roleLabels } from '../../data/modules';
 import { useAuth } from '../../contexts/AuthContext';
 import { ModalEdicionAcuerdo } from './ModalEdicionAcuerdo';

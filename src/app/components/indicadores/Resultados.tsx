@@ -4,7 +4,7 @@ import { Button } from '../ui/button';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { RefreshCw, Download } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { getBasesByProducto, getResultados, type Base, type ResultadoFila, type Resultados as ResultadosData } from '../../lib/db';
 import { formatearMoneda, mensajeError } from '../../lib/formato';
 import { useProductosActivos } from '../../lib/listados';

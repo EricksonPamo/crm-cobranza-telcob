@@ -5,7 +5,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
 import { DollarSign, FileText, User, CreditCard, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { getAcuerdo, registrarPagoCuota, type AcuerdoCuota, type AcuerdoDetalle } from '../../lib/db';
 import { fechaLocal, formatearFecha as formatearFechaBase, mensajeError } from '../../lib/formato';
 

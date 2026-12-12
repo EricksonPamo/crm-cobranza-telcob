@@ -32,3 +32,6 @@ uploads/
 
 # Respaldos locales de la base (pg_dump)
 respaldos/
+
+# Plantillas generadas con datos de la base local
+plantillas/

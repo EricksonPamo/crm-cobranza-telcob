@@ -169,6 +169,18 @@ Migración `023_segmentos_tareas`.
 - **`cartera_segmento`** — una etiqueta por identificación dentro de una base. Índice
   único parcial sobre las vigentes: cargar de nuevo reemplaza la etiqueta anterior.
   Cada carga tiene un `lote` para poder revertirla completa.
+- **`cartera_segmento_historial`** (migración `027`) — cada etiqueta con su periodo
+  `vigentedesde`–`vigentehasta` y por qué terminó (`reemplazo`, `revertido`,
+  `quitado`). La llena un trigger sobre `cartera_segmento`; la pantalla no la usa,
+  sirve para saber en qué segmento estuvo una identificación un día dado:
+  `fn_segmento_en_dia(idbase, identificacion, 'AAAA-MM-DD')` (final del día, hora de
+  Lima) o `fn_segmento_en_fecha(idbase, identificacion, momento)`. Los periodos
+  guardan fecha y hora exactas; para ver todos los cambios de un día (p. ej. una
+  carga equivocada corregida al rato) está `fn_historial_segmento(idbase,
+  identificacion[, desde, hasta])` (migración `028`), con hora de Lima y duración. El API pasa el
+  motivo y el usuario con `set_config('telcob.motivo_segmento' | 'telcob.idusuario')`
+  dentro de la transacción. `sp_reconstruir_historial_segmento()` la rehace desde
+  `cartera_segmento` (lo usa la migración para los datos previos).
 - **`usuario_segmento`** — historial: una fila por asignación con `fechainicio`,
   `fechafin`, `motivo` y quién asignó; índice único parcial `WHERE vigente`, así
   un usuario está en un solo segmento a la vez.

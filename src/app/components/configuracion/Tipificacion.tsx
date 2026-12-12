@@ -26,7 +26,8 @@ import {
 } from '../ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Plus, Pencil, Trash2, Settings, GitBranch, Eye, EyeOff, Power, PowerOff, Search, Tags, Upload, FileSpreadsheet, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast as notificar } from 'sonner';
+import { toast, confirmar } from '@/app/lib/mensajes';
 import { Checkbox } from '../ui/checkbox';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -471,7 +472,7 @@ export function Tipificacion() {
 
       setTipificaciones(filtered);
       setHasSearched(true);
-      if (!silencioso) toast.success(`Búsqueda realizada: ${filtered.length} tipificación(es) encontrada(s)`);
+      if (!silencioso) notificar.success(`Búsqueda realizada: ${filtered.length} tipificación(es) encontrada(s)`);
     } catch (error) {
       toast.error(mensajeError(error, 'Error al buscar tipificaciones'));
       setTipificaciones([]);
@@ -562,7 +563,7 @@ export function Tipificacion() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('¿Está seguro de eliminar esta tipificación? Dejará de estar disponible en la ficha.')) return;
+    if (!(await confirmar('¿Está seguro de eliminar esta tipificación? Dejará de estar disponible en la ficha.'))) return;
     try {
       await db.deleteTipificacion(id);
       toast.success('Tipificación eliminada correctamente');
@@ -747,7 +748,7 @@ export function Tipificacion() {
 
   const handleDeleteCiclo = async (id: string) => {
     const ciclo = ciclosEstado.find((c) => c.id === id);
-    if (!ciclo || !confirm('¿Está seguro de eliminar este ciclo?')) return;
+    if (!ciclo || !(await confirmar('¿Está seguro de eliminar este ciclo?'))) return;
     try {
       await db.deleteAcuerdoCiclo(id);
       toast.success('Ciclo eliminado correctamente');
@@ -1590,7 +1591,7 @@ export function Tipificacion() {
                       )}
                     </TableCell>
                     <TableCell className="text-center whitespace-nowrap p-1 border-r border-gray-300">
-                      {tipificacion.tieneRazonNoPago ? (
+                      {tipificacion.destacado ? (
                         <span className="text-green-600 font-medium">SÍ</span>
                       ) : (
                         <span className="text-gray-400">NO</span>
@@ -2138,7 +2139,7 @@ export function Tipificacion() {
                                   className={`px-2 py-1 rounded-full text-xs font-medium ${
                                     ciclo.estado === 'activo'
                                       ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-slate-100 text-slate-800'
+                                      : 'bg-red-100 text-red-700'
                                   }`}
                                 >
                                   {ciclo.estado === 'activo' ? 'Activo' : 'Inactivo'}

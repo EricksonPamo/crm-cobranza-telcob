@@ -2069,15 +2069,25 @@ export interface Segmento {
   descripcion: string | null;
   estado: string;
   fechacreacion: string;
+  idproducto: string | null;
+  idbase: string | null;
+  producto: string | null;
+  base: string | null;
   usuarios: number;
   identificaciones: number;
 }
 
-export async function getSegmentos(todos = false) {
-  return apiFetch<Segmento[]>(`/segmentos${todos ? '?estado=todos' : ''}`);
+/** Catalogo de segmentos; cada segmento pertenece a un producto y una base. */
+export async function getSegmentos(todos = false, filtro: { idproducto?: string; idbase?: string } = {}) {
+  const p = new URLSearchParams();
+  if (todos) p.set('estado', 'todos');
+  if (filtro.idproducto) p.set('idproducto', filtro.idproducto);
+  if (filtro.idbase) p.set('idbase', filtro.idbase);
+  const qs = p.toString();
+  return apiFetch<Segmento[]>(`/segmentos${qs ? `?${qs}` : ''}`);
 }
 
-export async function createSegmento(data: { nombre: string; descripcion?: string }) {
+export async function createSegmento(data: { nombre: string; descripcion?: string; idproducto: string; idbase: string }) {
   return apiPost<Segmento>('/segmentos', data);
 }
 
@@ -2143,6 +2153,8 @@ export interface UsuarioSegmento {
   estado: string;
   idsegmento: string | null;
   segmento: string | null;
+  segmento_idbase: string | null;
+  segmento_base: string | null;
   fechainicio: string | null;
   motivo: string | null;
   cambios: number;
@@ -2152,6 +2164,7 @@ export interface UsuarioSegmentoHistorial {
   idusuariosegmento: string;
   idsegmento: string;
   segmento: string;
+  segmento_base: string | null;
   fechainicio: string;
   fechafin: string | null;
   vigente: boolean;

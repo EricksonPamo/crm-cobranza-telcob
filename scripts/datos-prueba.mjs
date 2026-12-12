@@ -629,6 +629,23 @@ async function crearCargue(client, { tipo, idbase, nombre, archivo, registros, c
   return Number(r.idcargue);
 }
 
+/**
+ * Por base y tipo de cargue solo queda activo el ultimo: al llegar un archivo,
+ * el anterior del mismo tipo se desactiva (igual que PUT /cargues/inactivate).
+ */
+async function desactivarCarguesAnteriores(client) {
+  await client.query(
+    `UPDATE cargues c SET estado = 'inactivo', idusuariomod = c.idusuario,
+            fechamodificacion = (SELECT MIN(s.fechacreacion) FROM cargues s
+                                 WHERE s.idbase = c.idbase AND s.idtipocargue = c.idtipocargue
+                                   AND s.fechacreacion > c.fechacreacion)
+     WHERE c.estado = 'activo'
+       AND EXISTS (SELECT 1 FROM cargues s
+                   WHERE s.idbase = c.idbase AND s.idtipocargue = c.idtipocargue
+                     AND s.fechacreacion > c.fechacreacion)`
+  );
+}
+
 async function crearCartera(client, ctx) {
   const { U, nombres } = ctx;
 
@@ -1044,6 +1061,7 @@ async function simularOperacion(client, ctx) {
   }
   await insertar(client, 'pagos', filasPago);
   for (const s of cargasPago) await client.query('SELECT sp_sincronizar_pagos($1)', [s.idcargue]);
+  await desactivarCarguesAnteriores(client);
 
   // --- Gestiones de contacto y de creacion de acuerdos (disparan los rollups) ---
   for (const plan of planes) {
@@ -1432,24 +1450,34 @@ async function registrarAcuerdo(client, plan, ctx, acciones) {
 async function crearSegmentosYTareas(client, ctx) {
   const { U, cuentas } = ctx;
   const nombresSeg = ['Alto monto', 'Mora temprana', 'Mora media', 'Castigo antiguo', 'Recuperación general'];
+  // Cada segmento pertenece a un producto y una base (029): el mismo nombre
+  // existe como segmento propio en cada base.
+  const descripciones = {
+    'Alto monto': 'Clientes con deuda de S/ 15,000 o más en la base.',
+    'Mora temprana': 'Hasta 90 días de atraso.',
+    'Mora media': 'Entre 91 y 360 días de atraso.',
+    'Castigo antiguo': 'Más de 720 días de atraso.',
+    'Recuperación general': 'Resto de la cartera.',
+  };
   const S = {};
-  const filasSeg = nombresSeg.map((nombre) => {
-    S[nombre] = randomUUID();
-    return { idsegmento: S[nombre], nombre, descripcion: {
-      'Alto monto': 'Clientes con deuda de S/ 15,000 o más en la base.',
-      'Mora temprana': 'Hasta 90 días de atraso.',
-      'Mora media': 'Entre 91 y 360 días de atraso.',
-      'Castigo antiguo': 'Más de 720 días de atraso.',
-      'Recuperación general': 'Resto de la cartera.',
-    }[nombre], fechacreacion: `${sumarDias(INICIO, -2)} 10:00:00-05`, idusuario: ADMIN, estado: 'activo' };
-  });
-  S['Campaña invierno 2026'] = randomUUID();
-  filasSeg.push({ idsegmento: S['Campaña invierno 2026'], nombre: 'Campaña invierno 2026', descripcion: 'Segmento de una campaña ya cerrada.',
+  const seg = (p, nombre) => S[`${p.clave}|${nombre}`];
+  const filasSeg = [];
+  for (const p of PRODUCTOS) {
+    for (const nombre of nombresSeg) {
+      S[`${p.clave}|${nombre}`] = randomUUID();
+      filasSeg.push({ idsegmento: seg(p, nombre), nombre, descripcion: descripciones[nombre], idproducto: p.id, idbase: p.idbase,
+        fechacreacion: `${sumarDias(INICIO, -2)} 10:00:00-05`, idusuario: ADMIN, estado: 'activo' });
+    }
+  }
+  const pCastigo = PRODUCTOS.find((p) => p.clave === 'castigo');
+  filasSeg.push({ idsegmento: randomUUID(), nombre: 'Campaña invierno 2026', descripcion: 'Segmento de una campaña ya cerrada.',
+    idproducto: pCastigo.id, idbase: pCastigo.idbase,
     fechacreacion: `${sumarDias(INICIO, -60)} 10:00:00-05`, idusuario: ADMIN, estado: 'inactivo' });
   await insertar(client, 'segmento', filasSeg);
 
   // Segmentacion por base: una carga vigente; en Castigo, ademas una carga anterior revertida.
   const filas = [];
+  const lotesRevertidos = [];
   for (const p of PRODUCTOS) {
     const porCliente = new Map();
     for (const c of cuentas.filter((x) => x.prod === p)) {
@@ -1459,6 +1487,7 @@ async function crearSegmentosYTareas(client, ctx) {
     const loteActual = randomUUID();
     const cuando = `${sumarDias(INICIO, 2)} 09:30:00-05`;
     const loteAnterior = randomUUID();
+    if (p.clave === 'castigo') lotesRevertidos.push(loteAnterior);
     for (const [identificacion, c] of porCliente) {
       const deudaSoles = c.moneda === 'USD' ? c.deuda * 3.75 : c.deuda;
       const segmento = deudaSoles >= 15000 ? 'Alto monto'
@@ -1466,14 +1495,22 @@ async function crearSegmentosYTareas(client, ctx) {
           : c.diasmora <= 360 ? 'Mora media'
             : c.diasmora > 720 ? 'Castigo antiguo' : 'Recuperación general';
       if (p.clave === 'castigo') {
-        filas.push({ idcarterasegmento: randomUUID(), idbase: p.idbase, identificacion, idsegmento: S['Recuperación general'],
+        filas.push({ idcarterasegmento: randomUUID(), idbase: p.idbase, identificacion, idsegmento: seg(p, 'Recuperación general'),
           lote: loteAnterior, fechacreacion: `${INICIO} 15:00:00-05`, idusuario: ADMIN, estado: 'inactivo' });
       }
-      filas.push({ idcarterasegmento: randomUUID(), idbase: p.idbase, identificacion, idsegmento: S[segmento],
+      filas.push({ idcarterasegmento: randomUUID(), idbase: p.idbase, identificacion, idsegmento: seg(p, segmento),
         lote: loteActual, fechacreacion: cuando, idusuario: ADMIN, estado: 'activo' });
     }
   }
   await insertar(client, 'cartera_segmento', filas);
+  // Historial (027): la carga anterior de Castigo se inserta ya inactiva; se
+  // reconstruye el historial y esa carga queda revertida al dia siguiente.
+  await client.query('SELECT sp_reconstruir_historial_segmento()');
+  await client.query(
+    `UPDATE cartera_segmento_historial SET motivofin = 'revertido', vigentehasta = $2, idusuariofin = $3
+     WHERE lote = ANY($1::uuid[])`,
+    [lotesRevertidos, `${sumarDias(INICIO, 1)} 11:00:00-05`, ADMIN]
+  );
 
   // Segmento de cada cobrador, con historial.
   const asignar = [
@@ -1484,19 +1521,20 @@ async function crearSegmentosYTareas(client, ctx) {
   const historial = [];
   const desde = `${sumarDias(INICIO, 2)} 10:00:00-05`;
   for (const [usuario, segmento] of asignar) {
-    const supervisor = PRODUCTOS.find((p) => p.cobradores.includes(usuario)).supervisor;
+    const prod = PRODUCTOS.find((p) => p.cobradores.includes(usuario));
+    const supervisor = prod.supervisor;
     if (usuario === 'cobrador1' || usuario === 'cobrador6') {
       const cambio = `${sumarDias(HOY, -30)} 09:00:00-05`;
-      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: S['Recuperación general'],
+      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: seg(prod, 'Recuperación general'),
         fechainicio: desde, fechafin: cambio, vigente: false, motivo: 'Asignación inicial', idusuarioasigna: U[supervisor] });
-      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: S[segmento], fechainicio: cambio,
+      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: seg(prod, segmento), fechainicio: cambio,
         fechafin: null, vigente: true, motivo: 'Mejor efectividad del mes anterior', idusuarioasigna: U[supervisor] });
     } else {
-      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: S[segmento], fechainicio: desde,
+      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: seg(prod, segmento), fechainicio: desde,
         fechafin: null, vigente: true, motivo: 'Asignación inicial', idusuarioasigna: U[supervisor] });
     }
   }
-  historial.push({ idusuariosegmento: randomUUID(), idusuario: U.cobrador11, idsegmento: S['Recuperación general'],
+  historial.push({ idusuariosegmento: randomUUID(), idusuario: U.cobrador11, idsegmento: seg(pCastigo, 'Recuperación general'),
     fechainicio: desde, fechafin: `${sumarDias(HOY, -35)} 08:00:00-05`, vigente: false, motivo: 'Cese del gestor',
     idusuarioasigna: SUPERVISOR });
   await insertar(client, 'usuario_segmento', historial);

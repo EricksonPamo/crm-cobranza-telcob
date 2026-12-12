@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import {
   AlertTriangle, ArrowDown, ArrowUp, Ban, Download, Eye, FileText, History, Lock, Pencil, Play, Plus, RotateCcw, Search, Trash2,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast, confirmar } from '@/app/lib/mensajes';
 import {
   createReporte, exportarReporte, getReporte, getReportes, getUsuarios, getVersionesReporte, probarReporte,
   setEstadoReporte, updateReporte, vistaPreviaReporte,
@@ -682,7 +682,7 @@ export function Reportes() {
 
   const cambiarEstado = async (r: ReporteResumen) => {
     const nuevo = r.estado === 'activo' ? 'inactivo' : 'activo';
-    if (nuevo === 'inactivo' && !window.confirm(`¿Desactivar el reporte "${r.nombre}"? Los usuarios dejarán de verlo.`)) return;
+    if (nuevo === 'inactivo' && !(await confirmar(`¿Desactivar el reporte "${r.nombre}"? Los usuarios dejarán de verlo.`))) return;
     try {
       await setEstadoReporte(r.idreporte, nuevo);
       toast.success(nuevo === 'activo' ? 'Reporte activado' : 'Reporte desactivado');

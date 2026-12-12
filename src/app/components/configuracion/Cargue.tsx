@@ -11,7 +11,7 @@ import {
 import {
   Upload, FileSpreadsheet, AlertCircle, ChevronLeft, ChevronRight, Loader2, AlertTriangle, CheckCircle2, XCircle,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { Cargue, ProductoHomologacion } from '../../lib/db';
@@ -131,6 +131,15 @@ export function CargueModule() {
     }
     setPaginaActual(1);
   }, [selectedProducto]);
+
+  useEffect(() => { setPaginaActual(1); }, [selectedBase]);
+
+  // La tabla muestra los cargues de la base elegida, del mas reciente al mas antiguo.
+  const carguesBase = useMemo(
+    () => (selectedBase ? cargues.filter((c) => c.idbase === selectedBase) : [])
+      .sort((a, b) => new Date(b.fechacreacion).getTime() - new Date(a.fechacreacion).getTime()),
+    [cargues, selectedBase],
+  );
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
@@ -859,15 +868,15 @@ export function CargueModule() {
   };
 
   // Pagination
-  const totalPaginas = Math.ceil(cargues.length / registrosPorPagina) || 1;
-  const carguesPagina = cargues.slice(
+  const totalPaginas = Math.ceil(carguesBase.length / registrosPorPagina) || 1;
+  const carguesPagina = carguesBase.slice(
     (paginaActual - 1) * registrosPorPagina,
     paginaActual * registrosPorPagina,
   );
 
   if (loading) {
     return (
-      <Card className="border-2 border-sky-400 bg-gray-50 max-w-[60%] mx-auto">
+      <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto">
         <CardContent className="py-12 text-center text-gray-500">
           <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-sky-600" />
           Cargando...
@@ -877,7 +886,7 @@ export function CargueModule() {
   }
 
   return (
-    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[60%] mx-auto">
+    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto">
       <CardHeader>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 bg-indigo-100 rounded-lg flex items-center justify-center">
@@ -1050,7 +1059,7 @@ export function CargueModule() {
         </div>
 
         {/* Tabla de cargues */}
-        {selectedProducto && (
+        {selectedProducto && selectedBase && (
           <div className="pt-4 border-t">
             <h3 className="font-semibold text-sm mb-2">Cargues realizados</h3>
             <div className="border rounded-lg overflow-hidden">
@@ -1073,7 +1082,7 @@ export function CargueModule() {
                     {carguesPagina.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={9} className="text-center py-8 text-gray-500 text-xs">
-                          No se encontraron cargues para este producto
+                          No se encontraron cargues para esta base
                         </TableCell>
                       </TableRow>
                     ) : carguesPagina.map((c) => (
@@ -1089,7 +1098,7 @@ export function CargueModule() {
                         </TableCell>
                         <TableCell className="border-r border-gray-300 text-xs">{c.usuarioNombre}</TableCell>
                         <TableCell className="text-xs">
-                          <span className={`px-1.5 py-0.5 rounded text-xs font-medium ${c.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
+                          <span className={`px-1.5 py-0.5 rounded text-xs font-medium ${c.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-700'}`}>
                             {c.estado === 'activo' ? 'Activo' : 'Inactivo'}
                           </span>
                         </TableCell>
@@ -1103,7 +1112,7 @@ export function CargueModule() {
             {totalPaginas > 1 && (
               <div className="flex items-center justify-between mt-2">
                 <span className="text-xs text-gray-500">
-                  {cargues.length} registro(s) - Página {paginaActual} de {totalPaginas}
+                  {carguesBase.length} registro(s) - Página {paginaActual} de {totalPaginas}
                 </span>
                 <div className="flex gap-1">
                   <Button

@@ -9,7 +9,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Headphones, UserCheck, Handshake, FileText, Banknote, Coins, RefreshCw, ArrowLeft } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import {
   getBasesByProducto, getIndicadores, getIndicadoresHora, getUsuarios,
   type Base, type Indicadores as IndicadoresData, type IndicadoresHora, type PerfilUsuario,

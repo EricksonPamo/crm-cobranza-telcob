@@ -15,7 +15,7 @@ import {
   TableRow,
 } from '../ui/table';
 import { Calendar, DollarSign, User, CreditCard, ClipboardList, CheckCircle2, Phone, Paperclip } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import {
   createAcuerdo,
   leerAdjunto,

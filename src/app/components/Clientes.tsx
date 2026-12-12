@@ -19,7 +19,8 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { FileText, Search, AlertTriangle } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast as notificar } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import {
   ApiError,
   bloquearFicha,
@@ -140,7 +141,7 @@ export function Clientes() {
       setHasSearched(true);
 
       if (filtrados.length === 0) {
-        toast.info('No se encontraron resultados para la búsqueda');
+        notificar.info('No se encontraron resultados para la búsqueda');
       } else {
         toast.success(`Se encontraron ${filtrados.length} resultado(s)`);
       }

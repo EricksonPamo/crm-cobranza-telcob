@@ -17,7 +17,8 @@ import { Popover, PopoverTrigger, PopoverContent } from '../ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Pencil } from 'lucide-react';
 import { ModalEdicionCuota } from './ModalEdicionCuota';
-import { toast } from 'sonner';
+import { toast as notificar } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { getCuotas, type Cuota as CuotaApi } from '../../lib/db';
 import { formatearFecha as formatearFechaBase, formatearMoneda as formatearMonedaBase, mensajeError } from '../../lib/formato';
 import { cargarPaginas, useProductosActivos, valoresUnicos } from '../../lib/listados';
@@ -163,7 +164,7 @@ export function Cuotas() {
         })
       );
       setCuotas(datos.map(aCuota));
-      if (truncado) toast.info('Se muestran las primeras cuotas por vencimiento; acote la búsqueda para ver el resto');
+      if (truncado) notificar.info('Se muestran las primeras cuotas por vencimiento; acote la búsqueda para ver el resto');
     } catch (e) {
       setCuotas([]);
       toast.error(mensajeError(e, 'No se pudo realizar la búsqueda'));

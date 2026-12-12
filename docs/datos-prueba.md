@@ -67,7 +67,7 @@ Contraseña de todos: `telcob2026` (solo desarrollo).
 | Gestiones | ~7.600 contactos (no contacto, contacto indirecto y directo) según el perfil de cada cliente: ilocalizable, esquivo, contactable o negociador. Cada una guarda la foto de la cuenta |
 | Agendas | "Volver a llamar" genera la agenda; las vencidas se cumplieron (con su gestión) o se cancelaron. Pendientes: recordatorios de cuota y la agenda de hoy de `cobrador1` |
 | Acuerdos | ~260 en todos los estados: pre-acuerdos por aprobar, no aprobados, eliminados, aprobados al día, atrasados, con pago parcial, reprogramados, aprobados por excepción, cumplidos, cancelados e incumplidos (algunos renegociados después) |
-| Pagos | Pagos de cuotas registrados por el gestor y, cada lunes, el archivo del banco de la semana anterior (cargue de pagos), conciliado con esos pagos y con abonos sueltos |
+| Pagos | Pagos de cuotas registrados por el gestor y, cada lunes, el archivo del banco de la semana anterior (cargue de pagos), conciliado con esos pagos y con abonos sueltos. Como en la operación real, por base y tipo de cargue solo el último queda activo |
 | Campañas | Campaña de fin de año (BCP Castigo) y de refinanciamiento (Sol del Sur) |
 | Retiros | 10 clientes fallecidos (cuenta inactiva) y 8 teléfonos equivocados |
 | Cola | Cargada hoy a las 7:00 con las cuentas asignadas; prioridad alta a las cuotas vencidas |

@@ -6,7 +6,7 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Textarea } from '../ui/textarea';
 import { Calendar, Plus, DollarSign, FileText, User, CreditCard, ClipboardList, CheckCircle2, XCircle, Clock, TrendingUp, AlertTriangle, Paperclip } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import {
   getAcuerdo,
   leerAdjunto,

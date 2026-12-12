@@ -9,6 +9,17 @@ import { administracion, lectura } from '../middleware/auth.js';
 // usuario con su historial. Ver docs/especificacion-funcional.md > Implementaciones.
 const router = Router();
 
+/**
+ * Indica al trigger de historial (027) por que y quien cierra las etiquetas
+ * vigentes en esta transaccion.
+ */
+async function motivoHistorial(client, motivo, idusuario) {
+  await client.query(
+    "SELECT set_config('telcob.motivo_segmento', $1, true), set_config('telcob.idusuario', $2, true)",
+    [motivo, idusuario]
+  );
+}
+
 // Tope por carga: un CSV de segmentacion trae una fila por identificacion.
 const MAX_FILAS_CARGA = 200_000;
 
@@ -21,18 +32,24 @@ router.get(
   '/segmentos',
   lectura,
   asyncHandler(async (req, res) => {
+    // ?idproducto y ?idbase acotan el catalogo; cada segmento es de una base.
     const todos = req.query.estado === 'todos';
     res.json(
       await q(
         `SELECT s.idsegmento, s.nombre, s.descripcion, s.estado, s.fechacreacion,
+                s.idproducto, s.idbase, p.nombre AS producto, b.nombre AS base,
                 (SELECT COUNT(*)::int FROM usuario_segmento us
                  WHERE us.idsegmento = s.idsegmento AND us.vigente) AS usuarios,
                 (SELECT COUNT(*)::int FROM cartera_segmento cs
                  WHERE cs.idsegmento = s.idsegmento AND cs.estado = 'activo') AS identificaciones
          FROM segmento s
+         LEFT JOIN productos p ON p.idproducto = s.idproducto
+         LEFT JOIN bases b ON b.idbase = s.idbase
          WHERE ($1::boolean OR s.estado = 'activo')
-         ORDER BY s.estado, s.nombre`,
-        [todos]
+           AND ($2::uuid IS NULL OR s.idproducto = $2)
+           AND ($3::uuid IS NULL OR s.idbase = $3)
+         ORDER BY s.estado, b.nombre, s.nombre`,
+        [todos, req.query.idproducto || null, req.query.idbase || null]
       )
     );
   })
@@ -45,15 +62,22 @@ router.post(
     const nombre = limpiar(req.body?.nombre);
     if (!nombre) throw badRequest('El nombre del segmento es obligatorio');
     if (nombre.length > 100) throw badRequest('El nombre no puede superar 100 caracteres');
+    const idbase = req.body?.idbase;
+    if (!idbase) throw badRequest('Seleccione el producto y la base del segmento');
+    const base = (await q("SELECT idproducto FROM bases WHERE idbase = $1 AND estado = 'activo'", [idbase]))[0];
+    if (!base) throw noEncontrado('La base no existe o esta inactiva');
+    if (req.body?.idproducto && req.body.idproducto !== base.idproducto) {
+      throw badRequest('La base no pertenece al producto seleccionado');
+    }
     const existe = await q(
-      "SELECT 1 FROM segmento WHERE UPPER(nombre) = UPPER($1) AND estado = 'activo'",
-      [nombre]
+      "SELECT 1 FROM segmento WHERE idbase = $1 AND UPPER(nombre) = UPPER($2) AND estado = 'activo'",
+      [idbase, nombre]
     );
-    if (existe[0]) throw conflicto('Ya existe un segmento activo con ese nombre');
+    if (existe[0]) throw conflicto('Ya existe un segmento activo con ese nombre en la base');
     const filas = await q(
-      `INSERT INTO segmento (nombre, descripcion, idusuario)
-       VALUES ($1, $2, $3) RETURNING *`,
-      [nombre, limpiar(req.body?.descripcion) || null, req.usuario.id]
+      `INSERT INTO segmento (nombre, descripcion, idusuario, idproducto, idbase)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [nombre, limpiar(req.body?.descripcion) || null, req.usuario.id, base.idproducto, idbase]
     );
     res.status(201).json(filas[0]);
   })
@@ -69,14 +93,15 @@ router.put(
     if (d.estado && !['activo', 'inactivo'].includes(d.estado)) throw badRequest('Estado invalido');
 
     if (nombre || d.estado === 'activo') {
-      const actual = (await q('SELECT nombre FROM segmento WHERE idsegmento = $1', [req.params.id]))[0];
+      const actual = (await q('SELECT nombre, idbase FROM segmento WHERE idsegmento = $1', [req.params.id]))[0];
       if (!actual) throw noEncontrado('Segmento no encontrado');
       const duplicado = await q(
         `SELECT 1 FROM segmento
-         WHERE UPPER(nombre) = UPPER($1) AND estado = 'activo' AND idsegmento <> $2`,
-        [nombre ?? actual.nombre, req.params.id]
+         WHERE idbase IS NOT DISTINCT FROM $3 AND UPPER(nombre) = UPPER($1)
+           AND estado = 'activo' AND idsegmento <> $2`,
+        [nombre ?? actual.nombre, req.params.id, actual.idbase]
       );
-      if (duplicado[0]) throw conflicto('Ya existe un segmento activo con ese nombre');
+      if (duplicado[0]) throw conflicto('Ya existe un segmento activo con ese nombre en la base');
     }
     if (d.estado === 'inactivo') {
       const enUso = await q('SELECT 1 FROM usuario_segmento WHERE idsegmento = $1 AND vigente LIMIT 1', [req.params.id]);
@@ -205,14 +230,16 @@ router.post(
     if (porIdentificacion.size === 0) throw badRequest('Ninguna fila es valida', { errores });
 
     const resultado = await enTransaccion(async (client) => {
-      const base = await client.query("SELECT idbase FROM bases WHERE idbase = $1 AND estado = 'activo'", [idbase]);
+      const base = await client.query("SELECT idbase, idproducto FROM bases WHERE idbase = $1 AND estado = 'activo'", [idbase]);
       if (!base.rowCount) throw noEncontrado('La base no existe o esta inactiva');
+      await motivoHistorial(client, 'reemplazo', req.usuario.id);
 
       // Segmentos por nombre (se crean si se pidio).
       const nombres = [...new Set(porIdentificacion.values())];
       const existentes = await client.query(
-        "SELECT idsegmento, UPPER(nombre) AS clave FROM segmento WHERE estado = 'activo' AND UPPER(nombre) = ANY($1::text[])",
-        [nombres.map((n) => n.toUpperCase())]
+        `SELECT idsegmento, UPPER(nombre) AS clave FROM segmento
+         WHERE estado = 'activo' AND idbase = $2 AND UPPER(nombre) = ANY($1::text[])`,
+        [nombres.map((n) => n.toUpperCase()), idbase]
       );
       const idPorNombre = new Map(existentes.rows.map((r) => [r.clave, r.idsegmento]));
       const faltantes = nombres.filter((n) => !idPorNombre.has(n.toUpperCase()));
@@ -224,8 +251,8 @@ router.post(
       }
       for (const nombre of faltantes) {
         const nuevo = await client.query(
-          'INSERT INTO segmento (nombre, idusuario) VALUES ($1, $2) RETURNING idsegmento',
-          [nombre.slice(0, 100), req.usuario.id]
+          'INSERT INTO segmento (nombre, idusuario, idproducto, idbase) VALUES ($1, $2, $3, $4) RETURNING idsegmento',
+          [nombre.slice(0, 100), req.usuario.id, base.rows[0].idproducto, idbase]
         );
         idPorNombre.set(nombre.toUpperCase(), nuevo.rows[0].idsegmento);
       }
@@ -278,11 +305,15 @@ router.delete(
   '/cartera-segmento/lote/:lote',
   administracion,
   asyncHandler(async (req, res) => {
-    const filas = await q(
-      `UPDATE cartera_segmento SET estado = 'inactivo'
-       WHERE lote = $1 AND estado = 'activo' RETURNING idcarterasegmento`,
-      [req.params.lote]
-    );
+    const filas = await enTransaccion(async (client) => {
+      await motivoHistorial(client, 'revertido', req.usuario.id);
+      const r = await client.query(
+        `UPDATE cartera_segmento SET estado = 'inactivo'
+         WHERE lote = $1 AND estado = 'activo' RETURNING idcarterasegmento`,
+        [req.params.lote]
+      );
+      return r.rows;
+    });
     res.json({ success: true, revertidas: filas.length });
   })
 );
@@ -292,11 +323,15 @@ router.delete(
   '/cartera-segmento/:id',
   administracion,
   asyncHandler(async (req, res) => {
-    const filas = await q(
-      `UPDATE cartera_segmento SET estado = 'inactivo'
-       WHERE idcarterasegmento = $1 AND estado = 'activo' RETURNING idcarterasegmento`,
-      [req.params.id]
-    );
+    const filas = await enTransaccion(async (client) => {
+      await motivoHistorial(client, 'quitado', req.usuario.id);
+      const r = await client.query(
+        `UPDATE cartera_segmento SET estado = 'inactivo'
+         WHERE idcarterasegmento = $1 AND estado = 'activo' RETURNING idcarterasegmento`,
+        [req.params.id]
+      );
+      return r.rows;
+    });
     if (!filas[0]) throw noEncontrado('La etiqueta no existe o ya no esta vigente');
     res.json({ success: true });
   })
@@ -312,11 +347,13 @@ router.get(
     res.json(
       await q(
         `SELECT pu.id AS idusuario, pu.username, pu.nombre_completo, pu.tipo_usuario, pu.estado,
-                us.idsegmento, s.nombre AS segmento, us.fechainicio, us.motivo,
+                us.idsegmento, s.nombre AS segmento, s.idbase AS segmento_idbase, sb.nombre AS segmento_base,
+                us.fechainicio, us.motivo,
                 (SELECT COUNT(*)::int FROM usuario_segmento h WHERE h.idusuario = pu.id) AS cambios
          FROM perfiles_usuario pu
          LEFT JOIN usuario_segmento us ON us.idusuario = pu.id AND us.vigente
          LEFT JOIN segmento s ON s.idsegmento = us.idsegmento
+         LEFT JOIN bases sb ON sb.idbase = s.idbase
          WHERE pu.estado = 'activo'
          ORDER BY pu.nombre_completo`
       )
@@ -330,11 +367,12 @@ router.get(
   asyncHandler(async (req, res) => {
     res.json(
       await q(
-        `SELECT us.idusuariosegmento, us.idsegmento, s.nombre AS segmento,
+        `SELECT us.idusuariosegmento, us.idsegmento, s.nombre AS segmento, sb.nombre AS segmento_base,
                 us.fechainicio, us.fechafin, us.vigente, us.motivo,
                 pa.nombre_completo AS asignadopor
          FROM usuario_segmento us
          JOIN segmento s ON s.idsegmento = us.idsegmento
+         LEFT JOIN bases sb ON sb.idbase = s.idbase
          JOIN perfiles_usuario pa ON pa.id = us.idusuarioasigna
          WHERE us.idusuario = $1
          ORDER BY us.fechainicio DESC`,

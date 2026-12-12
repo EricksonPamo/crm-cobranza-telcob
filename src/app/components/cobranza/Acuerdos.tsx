@@ -18,7 +18,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Textarea } from '../ui/textarea';
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Pencil } from 'lucide-react';
 import { ModalEdicionAcuerdo } from './ModalEdicionAcuerdo';
-import { toast } from 'sonner';
+import { toast as notificar } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { getAcuerdos, type Acuerdo as AcuerdoApi, type FiltrosAcuerdos } from '../../lib/db';
 import { formatearFecha as formatearFechaBase, formatearMoneda as formatearMonedaBase, fechaLocal, mensajeError } from '../../lib/formato';
 import { cargarPaginas, useProductosActivos, valoresUnicos } from '../../lib/listados';
@@ -163,7 +164,7 @@ export function Acuerdos() {
     try {
       const { datos, truncado } = await cargarPaginas((cursor) => getAcuerdos({ ...filtros, cursor }));
       setAcuerdos(datos.map(aAcuerdo));
-      if (truncado) toast.info('Se muestran los registros más recientes; acote la búsqueda para ver el resto');
+      if (truncado) notificar.info('Se muestran los registros más recientes; acote la búsqueda para ver el resto');
     } catch (e) {
       setAcuerdos([]);
       toast.error(mensajeError(e, 'No se pudo realizar la búsqueda'));

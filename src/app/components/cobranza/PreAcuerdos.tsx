@@ -7,7 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Popover, PopoverTrigger, PopoverContent } from '../ui/popover';
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Pencil } from 'lucide-react';
 import { ModalEdicionPreAcuerdo } from './ModalEdicionPreAcuerdo';
-import { toast } from 'sonner';
+import { toast as notificar } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { getPreAcuerdos, type Acuerdo as AcuerdoApi, type FiltrosAcuerdos } from '../../lib/db';
 import { formatearFecha as formatearFechaBase, formatearMoneda as formatearMonedaBase, fechaLocal, mensajeError } from '../../lib/formato';
 import { cargarPaginas, useProductosActivos, valoresUnicos } from '../../lib/listados';
@@ -177,7 +178,7 @@ export function PreAcuerdos() {
     try {
       const { datos, truncado } = await cargarPaginas((cursor) => getPreAcuerdos({ ...filtros, cursor }));
       setPreAcuerdos(datos.map(aPreAcuerdo));
-      if (truncado) toast.info('Se muestran los registros más recientes; acote la búsqueda para ver el resto');
+      if (truncado) notificar.info('Se muestran los registros más recientes; acote la búsqueda para ver el resto');
     } catch (e) {
       setPreAcuerdos([]);
       toast.error(mensajeError(e, 'No se pudo realizar la búsqueda'));
