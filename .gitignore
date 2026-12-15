@@ -27,3 +27,11 @@ dist-ssr
 .env
 .env.local
 .env.*.local
+# Adjuntos de acuerdos subidos al API
+uploads/
+
+# Respaldos locales de la base (pg_dump)
+respaldos/
+
+# Plantillas generadas con datos de la base local
+plantillas/

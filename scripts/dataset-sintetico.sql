@@ -26,7 +26,7 @@
 INSERT INTO perfiles_usuario (username, password_hash, nombre_completo, email, tipo_usuario)
 SELECT 'agente' || i,
        '$2b$10$ATSbfh8fI1jifILDhMM50O5KktdJF5qnhk9yp2pHqEtRIkz3cekGG',
-       'Agente Numero ' || i, 'agente' || i || '@telcob.com', 'Cobrador'
+       'Agente Numero ' || i, 'agente' || i || '@telcob.com', 'Asesor'
 FROM generate_series(1, 200) AS i
 ON CONFLICT DO NOTHING;
 
@@ -123,7 +123,7 @@ CREATE UNIQUE INDEX ON tmp_tipificaciones (rn);
 
 CREATE TEMP TABLE tmp_agentes AS
 SELECT row_number() OVER (ORDER BY id) AS rn, id
-FROM perfiles_usuario WHERE tipo_usuario = 'Cobrador';
+FROM perfiles_usuario WHERE tipo_usuario = 'Asesor';
 CREATE UNIQUE INDEX ON tmp_agentes (rn);
 
 ALTER TABLE gestion DISABLE TRIGGER USER;
@@ -203,7 +203,7 @@ INSERT INTO gestion_telefono_resumen (
 SELECT idcuenta, telefono,
        COUNT(*) FILTER (WHERE codtipotipificacion = 'CD')::int,
        COUNT(*) FILTER (WHERE codtipotipificacion = 'CI')::int,
-       COUNT(*) FILTER (WHERE codtipotipificacion = 'NOC')::int,
+       COUNT(*) FILTER (WHERE codtipotipificacion = 'NC')::int,
        0,
        COUNT(*)::int,
        MAX(fechagestion), MAX(fechagestion), MAX(peso)
@@ -218,7 +218,7 @@ INSERT INTO metrica_agente_dia (
 SELECT fechagestion::date, idusuario, idproducto, COUNT(*)::int,
        COUNT(*) FILTER (WHERE codtipotipificacion = 'CD')::int,
        COUNT(*) FILTER (WHERE codtipotipificacion = 'CI')::int,
-       COUNT(*) FILTER (WHERE codtipotipificacion = 'NOC')::int
+       COUNT(*) FILTER (WHERE codtipotipificacion = 'NC')::int
 FROM gestion
 GROUP BY 1, 2, 3
 ON CONFLICT DO NOTHING;

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { q } from '../db.js';
+import { q, enTransaccion } from '../db.js';
 import { asyncHandler, badRequest, noEncontrado } from '../lib/http.js';
 import { administracion, lectura, soloAdmin } from '../middleware/auth.js';
 
@@ -148,12 +148,31 @@ router.post(
     const d = req.body ?? {};
     if (!d.nombre || !d.idempresa) throw badRequest('nombre e idempresa son obligatorios');
 
-    const filas = await q(
-      `INSERT INTO productos (nombre, idempresa, idusuario, idusuariomod, estado)
-       VALUES ($1, $2, $3, $3, $4) RETURNING *`,
-      [d.nombre, d.idempresa, req.usuario.id, d.estado || 'activo']
-    );
-    res.json(filas[0]);
+    const producto = await enTransaccion(async (client) => {
+      const filas = await client.query(
+        `INSERT INTO productos (nombre, idempresa, idusuario, idusuariomod, estado)
+         VALUES ($1, $2, $3, $3, $4) RETURNING *`,
+        [d.nombre, d.idempresa, req.usuario.id, d.estado || 'activo']
+      );
+      const nuevo = filas.rows[0];
+
+      // Configuracion operativa y permisos por defecto: supervision y
+      // administracion gestionan acuerdos; los cobradores solo los crean.
+      await client.query(
+        'INSERT INTO producto_config (idproducto, idusuario) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [nuevo.idproducto, req.usuario.id]
+      );
+      await client.query(
+        `INSERT INTO producto_permiso (idproducto, permiso, tipousuario, idusuariocrea)
+         SELECT $1, p, r, $2
+         FROM UNNEST(ARRAY['editar_preacuerdo','cambiar_estado_acuerdo','reactivar_acuerdo']) AS p
+         CROSS JOIN UNNEST(ARRAY['Administrador','Supervisor']) AS r
+         ON CONFLICT DO NOTHING`,
+        [nuevo.idproducto, req.usuario.id]
+      );
+      return nuevo;
+    });
+    res.json(producto);
   })
 );
 

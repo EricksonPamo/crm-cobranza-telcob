@@ -40,7 +40,7 @@ router.get(
     w.agregarSi(req.query.identificacion, 'ag.identificacion = $#');
 
     // Un agente solo ve su propia agenda.
-    if (req.usuario.rol === 'Cobrador') {
+    if (req.usuario.rol === 'Asesor') {
       w.agregar('ag.idusuario = $#', req.usuario.id);
     } else {
       w.agregarSi(req.query.idusuario, 'ag.idusuario = $#');
@@ -244,11 +244,11 @@ router.get(
 
     const productos = comoArreglo(req.query.idproducto);
     if (productos) w.agregar('m.idproducto = ANY($#::uuid[])', productos);
-    if (req.usuario.rol === 'Cobrador') w.agregar('m.idusuario = $#', req.usuario.id);
+    if (req.usuario.rol === 'Asesor') w.agregar('m.idusuario = $#', req.usuario.id);
 
     const { sql, params } = w.construir();
 
-    const [totales, porAgente, cartera] = await Promise.all([
+    const [totales, porAgente, cartera, recupero] = await Promise.all([
       q(
         `SELECT COALESCE(SUM(m.gestiones), 0)::int          AS gestiones,
                 COALESCE(SUM(m.contactos_directos), 0)::int AS contactos_directos,
@@ -275,7 +275,9 @@ router.get(
       ),
       q(
         `SELECT COUNT(*)::int AS cuentas,
+                COUNT(DISTINCT identificacion)::int AS clientes,
                 COALESCE(SUM(deudatotal), 0) AS deuda_total,
+                COALESCE(ARRAY_AGG(DISTINCT moneda) FILTER (WHERE moneda IS NOT NULL), '{}') AS monedas,
                 COUNT(*) FILTER (WHERE idacuerdo_vigente IS NOT NULL)::int AS con_acuerdo,
                 COUNT(*) FILTER (WHERE fecha_ultima_gestion IS NULL)::int AS sin_gestionar
          FROM cuenta_gestion
@@ -283,9 +285,48 @@ router.get(
            AND ($1::uuid[] IS NULL OR idproducto = ANY($1::uuid[]))`,
         [productos]
       ),
+      // Recuperado en el mes en curso frente al mismo tramo del mes anterior,
+      // sobre la cartera activa. Pagos confirmados en cuotas mas pagos del
+      // banco que no se concilian con ninguna cuota (asi no se cuentan dos veces).
+      q(
+        `WITH rangos AS (
+           SELECT DATE_TRUNC('month', CURRENT_DATE)::date AS ini_act,
+                  CURRENT_DATE AS fin_act,
+                  (DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 month')::date AS ini_ant,
+                  LEAST((CURRENT_DATE - INTERVAL '1 month')::date,
+                        (DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 day')::date) AS fin_ant
+         ), movimientos AS (
+           SELECT cp.fechapago::date AS fecha, cp.monto
+           FROM cuota_pago cp
+           JOIN acuerdo a ON a.idacuerdo = cp.idacuerdo
+           JOIN cuenta_gestion cg ON cg.idcuenta = a.idcuenta AND cg.estado = 'activo'
+           WHERE cp.estado = 'activo'
+             AND ($1::uuid[] IS NULL OR cg.idproducto = ANY($1::uuid[]))
+           UNION ALL
+           SELECT p.fechapago, p.montopago
+           FROM pagos p
+           WHERE p.estado = 'activo'
+             AND NOT EXISTS (SELECT 1 FROM cuota_pago cp WHERE cp.idpago = p.idpago AND cp.estado = 'activo')
+             AND EXISTS (SELECT 1 FROM cuenta_gestion cg
+                         WHERE cg.identificacion = p.identificacion AND cg.cuenta = p.cuenta
+                           AND cg.estado = 'activo'
+                           AND ($1::uuid[] IS NULL OR cg.idproducto = ANY($1::uuid[])))
+         )
+         SELECT COALESCE(SUM(m.monto) FILTER (WHERE m.fecha BETWEEN r.ini_act AND r.fin_act), 0)::float AS mes_actual,
+                COALESCE(SUM(m.monto) FILTER (WHERE m.fecha BETWEEN r.ini_ant AND r.fin_ant), 0)::float AS mes_anterior
+         FROM rangos r LEFT JOIN movimientos m ON m.fecha BETWEEN r.ini_ant AND r.fin_act
+         GROUP BY r.ini_act`,
+        [productos]
+      ),
     ]);
 
-    res.json({ periodo: { desde, hasta }, totales: totales[0], porAgente, cartera: cartera[0] });
+    res.json({
+      periodo: { desde, hasta },
+      totales: totales[0],
+      porAgente,
+      cartera: cartera[0],
+      recupero: recupero[0] ?? { mes_actual: 0, mes_anterior: 0 },
+    });
   })
 );
 

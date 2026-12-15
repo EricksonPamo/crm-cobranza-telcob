@@ -13,7 +13,7 @@ import {
 } from '../ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Plus, Pencil, FileText, Search, Power, PowerOff, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { Checkbox } from '../ui/checkbox';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -473,7 +473,7 @@ export function Plantilla() {
   };
 
   return (
-    <Card className={`border-2 border-sky-400 bg-gray-50 ${busquedaRealizada ? '' : 'max-w-[60%] mx-auto'}`}>
+    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto">
       <CardHeader>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
@@ -635,7 +635,7 @@ export function Plantilla() {
                                 </>
                               )}
                               <TableCell className="border-r border-gray-300 text-xs">
-                                <span className={`px-1.5 py-0.5 rounded text-xs font-medium ${h.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'
+                                <span className={`px-1.5 py-0.5 rounded text-xs font-medium ${h.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-700'
                                   }`}>
                                   {h.estado === 'activo' ? 'Activo' : 'Inactivo'}
                                 </span>

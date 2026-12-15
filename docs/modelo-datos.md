@@ -83,7 +83,7 @@ de agregarlos en tiempo de lectura. Los mantiene el trigger `trg_gestion_rollups
 | Tabla | Qué precalcula | Qué pantalla evita escanear |
 |---|---|---|
 | `cuenta_gestion` | `total_gestiones`, última y mejor gestión, acuerdo vigente, último pago | Clientes, cabecera de la Ficha |
-| `gestion_telefono_resumen` | contadores CD/CI/NOC/INV y mejor/última gestión **por teléfono** | panel Teléfonos de la Ficha |
+| `gestion_telefono_resumen` | contadores CD/CI/NC/INV y mejor/última gestión **por teléfono** | panel Teléfonos de la Ficha |
 | `metrica_agente_dia` | gestiones, contactos y acuerdos por `(fecha, agente, producto)` | Dashboard |
 
 Sin ellos, abrir una ficha exigiría agregar sobre decenas de millones de filas de
@@ -158,8 +158,44 @@ El modelo soporta los dos regímenes a la vez.
   siguiente registro y lo reserva durante 20 minutos. La reserva caducada vuelve
   sola a la cola.
 
-Los agentes (`tipo_usuario = 'Cobrador'`) solo ven su propia cartera: el filtro se
+Los agentes (`tipo_usuario = 'Asesor'`) solo ven su propia cartera: el filtro se
 aplica en el servidor, no en el cliente.
+
+## Segmentos y tareas
+
+Migración `023_segmentos_tareas`.
+
+- **`segmento`** — catálogo compartido por cartera y usuarios; cada segmento pertenece
+  a un producto y una base (migración `029`), con nombre único por base.
+- **`cartera_segmento`** — una etiqueta por identificación dentro de una base. Índice
+  único parcial sobre las vigentes: cargar de nuevo reemplaza la etiqueta anterior.
+  Cada carga tiene un `lote` para poder revertirla completa.
+- **`cartera_segmento_historial`** (migración `027`) — cada etiqueta con su periodo
+  `vigentedesde`–`vigentehasta` y por qué terminó (`reemplazo`, `revertido`,
+  `quitado`). La llena un trigger sobre `cartera_segmento`; la pantalla no la usa,
+  sirve para saber en qué segmento estuvo una identificación un día dado:
+  `fn_segmento_en_dia(idbase, identificacion, 'AAAA-MM-DD')` (final del día, hora de
+  Lima) o `fn_segmento_en_fecha(idbase, identificacion, momento)`. Los periodos
+  guardan fecha y hora exactas; para ver todos los cambios de un día (p. ej. una
+  carga equivocada corregida al rato) está `fn_historial_segmento(idbase,
+  identificacion[, desde, hasta])` (migración `028`), con hora de Lima y duración. El API pasa el
+  motivo y el usuario con `set_config('telcob.motivo_segmento' | 'telcob.idusuario')`
+  dentro de la transacción. `sp_reconstruir_historial_segmento()` la rehace desde
+  `cartera_segmento` (lo usa la migración para los datos previos).
+- **`usuario_segmento`** — historial: una fila por asignación con `fechainicio`,
+  `fechafin`, `motivo` y quién asignó; índice único parcial `WHERE vigente`, así
+  un usuario está en un solo segmento a la vez. Solo se asignan Asesores (rol en el segmento
+  `Asesor` o `Apoyo`) y Supervisores (`Supervisor` o `Jefatura`), en `rolsegmento`
+  (migraciones `032`–`033`). Al cerrar una asignación queda `motivofin` (`cambio`,
+  `retirado`, `base_inactiva`) y quién la cerró. Al inactivar una base, el trigger
+  `trg_retirar_usuarios_base_inactiva` cierra las asignaciones vigentes a sus segmentos
+  (migración `034`); no se borran, y `fn_segmentacion_usuarios_base(idbase)` muestra
+  cómo fue la segmentación de usuarios de la base. No se asigna a segmentos de bases
+  inactivas.
+- **`tarea`**, **`tarea_usuario`**, **`tarea_detalle`** — la lista de
+  identificaciones de una base, los usuarios asignados y la ventana de tiempo. El
+  avance no se guarda: se calcula con las gestiones registradas sobre esas
+  identificaciones dentro de la ventana.
 
 ## Telefonía
 
@@ -184,6 +220,11 @@ npm run seed             # catálogos iniciales (idempotente)
 | `017_nucleo_cobranza` | Las 16 tablas del módulo Cobranza, particiones, triggers y procedimientos |
 | `018_indices` | Índices compuestos, `pg_trgm`, estadísticas extendidas y limpieza |
 | `019`–`021` | Tres índices que salieron de medir, no de suponer (ver abajo) |
+| `022_configuracion_operativa` | `producto_config`, permisos finos, pagos en el rollup |
+| `023_segmentos_tareas` | Segmentación de cartera y usuarios, tareas |
+| `024_retiro_valor_texto` | `retiro.valor` como texto |
+| `025_usuario_telefono` | `perfiles_usuario.telefono` |
+| `026_reportes` | Reportes personalizados, versiones, auditoría de uso y rol `crm_reportes` ([reportes.md](reportes.md)) |
 
 Nunca edites una migración ya aplicada: el runner compara checksums y aborta.
 

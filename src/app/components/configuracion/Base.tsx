@@ -15,7 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui
 import { Switch } from '../ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { Database, Plus, Pencil, Trash2, Search, ChevronLeft, ChevronRight, Loader2, Users, CreditCard, Megaphone } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast, confirmar } from '@/app/lib/mensajes';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Cargue } from '../../lib/db';
@@ -130,7 +130,7 @@ export function Base() {
   };
 
   const handleDelete = async (idbase: string) => {
-    if (confirm('¿Está seguro de eliminar esta base?')) {
+    if (await confirmar('¿Está seguro de eliminar esta base?')) {
       try {
         const userId = requireUser();
         await db.deleteBase(idbase, userId);
@@ -198,11 +198,11 @@ export function Base() {
   const productosActivos = productos.filter((p) => p.estado === 'activo');
 
   if (loading) {
-    return <Card className="border-2 border-sky-400 bg-gray-50 max-w-[60%] mx-auto"><CardContent className="py-12 text-center text-gray-500">Cargando bases...</CardContent></Card>;
+    return <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto"><CardContent className="py-12 text-center text-gray-500">Cargando bases...</CardContent></Card>;
   }
 
   return (
-    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[60%] mx-auto">
+    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto">
       <CardHeader>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center"><Database className="w-5 h-5 text-purple-600" /></div>
@@ -270,7 +270,7 @@ export function Base() {
                     </div>
                     {editingId && (
                       <div className="space-y-1">
-                        <Label className="text-xs font-medium text-slate-600">Cargue a Gestionar (Obligación)</Label>
+                        <Label className="text-xs font-medium text-slate-600">Cargue a Gestionar (Persona)</Label>
                         <Select value={formData.idcarguegestionar ? String(formData.idcarguegestionar) : ''} onValueChange={(v) => setFormData({...formData, idcarguegestionar: v === '' ? '' : v})}>
                           <SelectTrigger className="!h-7 !py-0.5 text-xs border-sky-500 focus:border-sky-600 w-1/2">
                             <SelectValue placeholder="Seleccione cargue de obligación activo" />
@@ -357,7 +357,7 @@ export function Base() {
                                         <TableCell className="text-xs border-r border-gray-300 py-1 max-w-[180px] truncate" title={c.nombrearchivo}>{c.nombrearchivo}</TableCell>
                                         <TableCell className="text-xs border-r border-gray-300 py-1 text-right">{c.cantidadregistros.toLocaleString()}</TableCell>
                                         <TableCell className="text-xs border-r border-gray-300 py-1">
-                                          {new Date(c.fechacreacion).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                                          {new Date(c.fechacreacion).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}
                                         </TableCell>
                                         <TableCell className="text-xs border-r border-gray-300 py-1">{c.usuarioNombre}</TableCell>
                                         <TableCell className="py-1 text-center">
@@ -367,7 +367,7 @@ export function Base() {
                                               onCheckedChange={() => handleToggleCargueEstado(c.idcargue, c.estado)}
                                               disabled={togglingCargue === c.idcargue}
                                             />
-                                            <span className={`text-xs font-medium ${c.estado === 'activo' ? 'text-green-700' : 'text-gray-500'}`}>
+                                            <span className={`text-xs font-medium ${c.estado === 'activo' ? 'text-green-700' : 'text-red-600'}`}>
                                               {togglingCargue === c.idcargue ? '...' : c.estado === 'activo' ? 'Activo' : 'Inactivo'}
                                             </span>
                                           </div>
@@ -437,7 +437,7 @@ export function Base() {
                   <TableCell className="text-sm border-r border-gray-300">{new Date(b.fechacreacion).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })}</TableCell>
                   <TableCell className="text-sm border-r border-gray-300">{b.usuarionombre || '-'}</TableCell>
                   <TableCell className="border-r border-gray-300">
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${b.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>{b.estado === 'activo' ? 'Activo' : 'Inactivo'}</span>
+                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${b.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-700'}`}>{b.estado === 'activo' ? 'Activo' : 'Inactivo'}</span>
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">

@@ -10,9 +10,13 @@ import {
   FileText,
   Calculator,
   Settings,
+  BarChart3,
+  ListTodo,
+  Table2,
   LogOut,
   Menu,
 } from 'lucide-react';
+import { IconoTipoUsuario } from './ui/IconoTipoUsuario';
 import { useState } from 'react';
 
 const iconMap: Record<string, any> = {
@@ -23,6 +27,9 @@ const iconMap: Record<string, any> = {
   FileText,
   Calculator,
   Settings,
+  BarChart3,
+  ListTodo,
+  Table2,
 };
 
 export function Layout() {
@@ -90,9 +97,12 @@ export function Layout() {
 
         <div className={`${sidebarOpen ? 'p-3' : 'p-2'} border-t border-gray-200 transition-all duration-300`}>
           {sidebarOpen && currentUser && (
-            <div className="mb-3 px-1">
-              <p className="text-sm font-medium text-gray-900 truncate">{currentUser.nombre}</p>
-              <p className="text-xs text-gray-500 truncate">{roleLabels[currentUser.rol]}</p>
+            <div className="mb-3 px-1 flex items-center gap-2">
+              <IconoTipoUsuario tipo={currentUser.rol} tamano="md" />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-gray-900 truncate">{currentUser.nombre}</p>
+                <p className="text-xs text-gray-500 truncate">{roleLabels[currentUser.rol]}</p>
+              </div>
             </div>
           )}
           <Button

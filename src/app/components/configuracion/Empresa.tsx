@@ -14,7 +14,7 @@ import {
 } from '../ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Building2, Plus, Pencil, Trash2, Search, Upload, X, ChevronLeft, ChevronRight } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast, confirmar } from '@/app/lib/mensajes';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -146,7 +146,7 @@ export function Empresa() {
   };
 
   const handleDelete = async (idempresa: string) => {
-    if (confirm('¿Está seguro de eliminar esta empresa?')) {
+    if (await confirmar('¿Está seguro de eliminar esta empresa?')) {
       try {
         const userId = requireUser();
         await db.deleteEmpresa(idempresa, userId);
@@ -190,11 +190,11 @@ export function Empresa() {
   const empresasPaginadas = filteredEmpresas.slice(indiceInicio, indiceInicio + registrosPorPagina);
 
   if (loading) {
-    return <Card className="border-2 border-sky-400 bg-gray-50 max-w-[60%] mx-auto"><CardContent className="py-12 text-center text-gray-500">Cargando empresas...</CardContent></Card>;
+    return <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto"><CardContent className="py-12 text-center text-gray-500">Cargando empresas...</CardContent></Card>;
   }
 
   return (
-    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[60%] mx-auto">
+    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto">
       <CardHeader>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -342,7 +342,7 @@ export function Empresa() {
                   </TableCell>
                   <TableCell className="border-r border-gray-300 py-0.5 text-xs">{empresa.usuarionombre || '-'}</TableCell>
                   <TableCell className="border-r border-gray-300 py-0.5">
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${empresa.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
+                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${empresa.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-700'}`}>
                       {empresa.estado === 'activo' ? 'Activo' : 'Inactivo'}
                     </span>
                   </TableCell>

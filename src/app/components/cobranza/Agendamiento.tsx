@@ -1,4 +1,8 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import { toast } from '@/app/lib/mensajes';
+import { bloquearFicha, getAgenda, type Agendamiento as AgendamientoApi } from '../../lib/db';
+import { fechaLocal, mensajeError } from '../../lib/formato';
+import { cargarPaginas } from '../../lib/listados';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -8,6 +12,9 @@ import { ChevronLeft, ChevronRight, Calendar, Clock, User, FileText, MessageSqua
 // Tipos de datos
 interface Agendamiento {
   id: string;
+  idcuenta: string;
+  cuenta: string;
+  producto: string | null;
   fecha: Date;
   hora: string;
   asesor: string;
@@ -40,122 +47,30 @@ const motivoConfig = {
   },
 };
 
-// Datos simulados de agendamientos
-const agendamientosSimulados: Agendamiento[] = [
-  {
-    id: '1',
-    fecha: new Date(2026, 2, 27, 10, 0),
-    hora: '10:00',
-    asesor: 'María González',
-    identificacionCliente: '1234567890',
-    nombreCliente: 'Juan Carlos Pérez García',
-    motivo: 'seguimiento',
-    observacion: 'Seguimiento a promesa de pago del 20/03/2026',
-    estado: 'pendiente',
-  },
-  {
-    id: '2',
-    fecha: new Date(2026, 2, 27, 14, 0),
-    hora: '14:00',
-    asesor: 'Carlos Méndez',
-    identificacionCliente: '0987654321',
-    nombreCliente: 'María Fernanda López Rodríguez',
-    motivo: 'negociacion',
-    observacion: 'Negociación de convenio de pago - segunda llamada',
-    estado: 'pendiente',
-  },
-  {
-    id: '3',
-    fecha: new Date(2026, 2, 28, 9, 0),
-    hora: '09:00',
-    asesor: 'Ana Martínez',
-    identificacionCliente: '5555666677',
-    nombreCliente: 'Carlos Alberto Ramírez Santos',
-    motivo: 'recordatorio_pago',
-    observacion: 'Recordatorio de vencimiento de cuota',
-    estado: 'pendiente',
-  },
-  {
-    id: '4',
-    fecha: new Date(2026, 2, 28, 11, 0),
-    hora: '11:00',
-    asesor: 'Pedro Sánchez',
-    identificacionCliente: '4567891230',
-    nombreCliente: 'Ana Patricia Silva Morales',
-    motivo: 'negociacion',
-    observacion: 'Reunión para definir plan de pagos',
-    estado: 'pendiente',
-  },
-  {
-    id: '5',
-    fecha: new Date(2026, 2, 28, 15, 0),
-    hora: '15:00',
-    asesor: 'María González',
-    identificacionCliente: '7788990011',
-    nombreCliente: 'Roberto Andrés Vega Núñez',
-    motivo: 'seguimiento',
-    observacion: 'Verificar estado de promesa de pago',
-    estado: 'pendiente',
-  },
-  {
-    id: '6',
-    fecha: new Date(2026, 2, 30, 10, 0),
-    hora: '10:00',
-    asesor: 'Carlos Méndez',
-    identificacionCliente: '3344556677',
-    nombreCliente: 'Laura Beatriz Castro Díaz',
-    motivo: 'recordatorio_pago',
-    observacion: 'Recordatorio pago cuota 2 de 4',
-    estado: 'pendiente',
-  },
-  {
-    id: '7',
-    fecha: new Date(2026, 2, 30, 16, 0),
-    hora: '16:00',
-    asesor: 'Ana Martínez',
-    identificacionCliente: '9988776655',
-    nombreCliente: 'Diego Fernando Rojas Paredes',
-    motivo: 'negociacion',
-    observacion: 'Revisión de propuesta de descuento',
-    estado: 'pendiente',
-  },
-  {
-    id: '8',
-    fecha: new Date(2026, 2, 31, 9, 0),
-    hora: '09:00',
-    asesor: 'Pedro Sánchez',
-    identificacionCliente: '1122334455',
-    nombreCliente: 'Patricia Elena Gutiérrez Herrera',
-    motivo: 'seguimiento',
-    observacion: 'Confirmación de pago programado',
-    estado: 'pendiente',
-  },
-  {
-    id: '9',
-    fecha: new Date(2026, 3, 1, 11, 0),
-    hora: '11:00',
-    asesor: 'María González',
-    identificacionCliente: '6677889900',
-    nombreCliente: 'Jorge Luis Fernández Salazar',
-    motivo: 'negociacion',
-    observacion: 'Negociación de convenio especial',
-    estado: 'pendiente',
-  },
-  {
-    id: '10',
-    fecha: new Date(2026, 3, 2, 14, 0),
-    hora: '14:00',
-    asesor: 'Carlos Méndez',
-    identificacionCliente: '2233445566',
-    nombreCliente: 'Sofía Alejandra Moreno Campos',
-    motivo: 'recordatorio_pago',
-    observacion: 'Recordatorio último día de gracia',
-    estado: 'pendiente',
-  },
-];
+/** Fila del API -> evento del calendario (fecha y hora locales). */
+function aAgendamiento(a: AgendamientoApi): Agendamiento {
+  const [y, m, d] = a.fechaagenda.slice(0, 10).split('-').map(Number);
+  const [hh, mm] = a.horaagenda.split(':').map(Number);
+  return {
+    id: a.idagenda,
+    idcuenta: a.idcuenta,
+    cuenta: a.cuenta,
+    producto: a.producto,
+    fecha: new Date(y, m - 1, d, hh || 0, mm || 0),
+    hora: a.horaagenda.slice(0, 5),
+    asesor: a.asesor,
+    identificacionCliente: a.identificacion,
+    nombreCliente: a.nombrecompleto ?? '',
+    motivo: a.motivo,
+    observacion: a.observacion ?? '',
+    estado: a.estadoagenda,
+  };
+}
 
 export function Agendamiento() {
-  const [currentDate, setCurrentDate] = useState(new Date(2026, 2, 27)); // Marzo 2026
+  const [currentDate, setCurrentDate] = useState(() => new Date());
+  const [agendamientos, setAgendamientos] = useState<Agendamiento[]>([]);
+  const [abriendoFicha, setAbriendoFicha] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedAgendamiento, setSelectedAgendamiento] = useState<Agendamiento | null>(null);
   const [modalDetalleAbierto, setModalDetalleAbierto] = useState(false);
@@ -174,6 +89,42 @@ export function Agendamiento() {
     return new Date(year, month, 1).getDay();
   };
 
+  // Agendamientos del mes visible (el Asesor ve solo los suyos)
+  const cargarMes = useCallback(async () => {
+    const desde = fechaLocal(new Date(currentYear, currentMonth, 1));
+    const hasta = fechaLocal(new Date(currentYear, currentMonth + 1, 0));
+    try {
+      const { datos } = await cargarPaginas((cursor) => getAgenda({ desde, hasta, limit: 500, cursor }), 5000);
+      setAgendamientos(datos.map(aAgendamiento));
+    } catch (e) {
+      setAgendamientos([]);
+      toast.error(mensajeError(e, 'No se pudieron cargar los agendamientos'));
+    }
+  }, [currentYear, currentMonth]);
+
+  useEffect(() => {
+    cargarMes();
+  }, [cargarMes]);
+
+  // Abre la ficha del cliente; la primera gestion completa el agendamiento.
+  const gestionarAgendamiento = async (agendamiento: Agendamiento) => {
+    setAbriendoFicha(true);
+    try {
+      await bloquearFicha(agendamiento.idcuenta);
+      sessionStorage.setItem('fichaGestionAbierta', 'true');
+      sessionStorage.setItem('clienteGestionId', agendamiento.idcuenta);
+      const params = new URLSearchParams({ idcuenta: agendamiento.idcuenta });
+      if (agendamiento.estado === 'pendiente') params.set('idagenda', agendamiento.id);
+      const ventana = window.open(`/cobranza/ficha?${params.toString()}`, '_blank');
+      if (!ventana) toast.error('No se pudo abrir la ficha. Permita ventanas emergentes en su navegador.');
+      cerrarDetalle();
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo abrir la ficha'));
+    } finally {
+      setAbriendoFicha(false);
+    }
+  };
+
   // Navegar al mes anterior
   const previousMonth = () => {
     setCurrentDate(new Date(currentYear, currentMonth - 1, 1));
@@ -186,7 +137,7 @@ export function Agendamiento() {
 
   // Filtrar agendamientos por fecha
   const getAgendamientosPorFecha = (fecha: Date) => {
-    return agendamientosSimulados.filter(a => {
+    return agendamientos.filter(a => {
       const aDate = new Date(a.fecha);
       return aDate.toDateString() === fecha.toDateString();
     });
@@ -197,11 +148,11 @@ export function Agendamiento() {
 
   // Agendamientos del mes actual (para el calendario)
   const agendamientosDelMes = useMemo(() => {
-    return agendamientosSimulados.filter(a => {
+    return agendamientos.filter(a => {
       const aDate = new Date(a.fecha);
       return aDate.getMonth() === currentMonth && aDate.getFullYear() === currentYear;
     });
-  }, [currentMonth, currentYear]);
+  }, [agendamientos, currentMonth, currentYear]);
 
   // Generar días del calendario
   const generateCalendarDays = () => {
@@ -504,6 +455,9 @@ export function Agendamiento() {
                 <div className="text-xs text-gray-600">
                   Identificación: {selectedAgendamiento.identificacionCliente}
                 </div>
+                <div className="text-xs text-gray-600">
+                  Cuenta: {selectedAgendamiento.cuenta}{selectedAgendamiento.producto ? ` · ${selectedAgendamiento.producto}` : ''}
+                </div>
               </div>
 
               {/* Observación */}
@@ -528,10 +482,8 @@ export function Agendamiento() {
                 </Button>
                 <Button
                   className="flex-1 h-7 text-xs bg-purple-600 hover:bg-purple-700"
-                  onClick={() => {
-                    // TODO: Implementar navegación al formulario de gestión
-                    cerrarDetalle();
-                  }}
+                  disabled={abriendoFicha}
+                  onClick={() => gestionarAgendamiento(selectedAgendamiento)}
                 >
                   <FileText className="w-3 h-3 mr-1" />
                   Gestionar

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 
 // Obtener fecha actual en formato YYYY-MM-DD
 const obtenerFechaActual = () => {
@@ -17,18 +17,23 @@ import { Popover, PopoverTrigger, PopoverContent } from '../ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Pencil } from 'lucide-react';
 import { ModalEdicionCuota } from './ModalEdicionCuota';
-import { useAcuerdos } from '../../context/AcuerdosContext';
+import { toast as notificar } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
+import { getCuotas, type Cuota as CuotaApi } from '../../lib/db';
+import { formatearFecha as formatearFechaBase, formatearMoneda as formatearMonedaBase, mensajeError } from '../../lib/formato';
+import { cargarPaginas, useProductosActivos, valoresUnicos } from '../../lib/listados';
 
 // Tipos de datos
 interface Cuota {
   id: string;
+  idacuerdo: string;
   producto: string;
   identificacion: string;
   nombre: string;
   cuenta: string;
   tipoContacto: string;
   tipificacion: string;
-  cuota: number;
+  cuota: string;
   monto: number;
   fechaVencimiento: string;
   agente: string;
@@ -53,214 +58,34 @@ interface FiltrosColumna {
   estado: string[];
 }
 
-// Productos simulados
-const productosActivos = [
-  'BCP Castigo',
-  'Scotiabank Mora',
-  'BBVA Vehicular Premium',
-  'Interbank Tarjetas',
-  'Banco Pichincha',
-  'Crediscotia Premium'
-];
-
-// Datos simulados de cuotas
-// REGLA: monto = montoAcuerdo / totalCuotas (cuota individual debe coincidir con la tabla del modal)
-const cuotasSimuladas: Cuota[] = [
-  {
-    id: 'CUO-001',
-    producto: 'BCP Castigo',
-    identificacion: '1234567890',
-    nombre: 'Juan Carlos Pérez García',
-    cuenta: '001-001-001-001',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Promesa de Pago',
-    cuota: 1,
-    monto: 8500,        // montoAcuerdo(25500) / totalCuotas(3) = 8500
-    fechaVencimiento: '2026-03-21',
-    agente: 'María González',
-    estado: 'Pagado',
-    moneda: 'COP',
-    deudaTotal: 25000,
-    fechaCreacion: '2026-03-15',
-    montoAcuerdo: 25500,
-    totalCuotas: 3,
-  },
-  {
-    id: 'CUO-002',
-    producto: 'Scotiabank Mora',
-    identificacion: '0987654321',
-    nombre: 'María Fernanda López Rodríguez',
-    cuenta: '002-002-002-002',
-    tipoContacto: 'Correo',
-    tipificacion: 'Convenio de Pago',
-    cuota: 2,
-    monto: 7000,        // montoAcuerdo(42000) / totalCuotas(6) = 7000
-    fechaVencimiento: '2026-03-21',
-    agente: 'Carlos Méndez',
-    estado: 'Parcial',
-    moneda: 'COP',
-    deudaTotal: 42000,
-    fechaCreacion: '2026-03-10',
-    montoAcuerdo: 42000,
-    totalCuotas: 6,
-  },
-  {
-    id: 'CUO-003',
-    producto: 'BBVA Vehicular Premium',
-    identificacion: '5555666677',
-    nombre: 'Carlos Alberto Ramírez Santos',
-    cuenta: '003-003-003-003',
-    tipoContacto: 'WhatsApp',
-    tipificacion: 'Promesa de Pago',
-    cuota: 3,
-    monto: 20000,       // montoAcuerdo(100000) / totalCuotas(5) = 20000
-    fechaVencimiento: '2026-03-21',
-    agente: 'Ana Martínez',
-    estado: 'Pendiente',
-    moneda: 'COP',
-    deudaTotal: 60000,
-    fechaCreacion: '2026-03-05',
-    montoAcuerdo: 100000,
-    totalCuotas: 5,
-  },
-  {
-    id: 'CUO-004',
-    producto: 'Interbank Tarjetas',
-    identificacion: '4567891230',
-    nombre: 'Ana Patricia Silva Morales',
-    cuenta: '004-004-004-004',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Negociación Exitosa',
-    cuota: 1,
-    monto: 5000,        // montoAcuerdo(20000) / totalCuotas(4) = 5000
-    fechaVencimiento: '2026-03-21',
-    agente: 'Pedro Sánchez',
-    estado: 'Pagado',
-    moneda: 'COP',
-    deudaTotal: 18000,
-    fechaCreacion: '2026-03-12',
-    montoAcuerdo: 20000,
-    totalCuotas: 4,
-  },
-  {
-    id: 'CUO-005',
-    producto: 'Banco Pichincha',
-    identificacion: '7788990011',
-    nombre: 'Roberto Andrés Vega Núñez',
-    cuenta: '005-005-005-005',
-    tipoContacto: 'Presencial',
-    tipificacion: 'Convenio de Pago',
-    cuota: 4,
-    monto: 3688,        // montoAcuerdo(29500) / totalCuotas(8) ≈ 3687.5 → 3688
-    fechaVencimiento: '2026-03-21',
-    agente: 'María González',
-    estado: 'Pendiente',
-    moneda: 'COP',
-    deudaTotal: 29500,
-    fechaCreacion: '2026-03-01',
-    montoAcuerdo: 29500,
-    totalCuotas: 8,
-  },
-  {
-    id: 'CUO-006',
-    producto: 'Crediscotia Premium',
-    identificacion: '3344556677',
-    nombre: 'Laura Beatriz Castro Díaz',
-    cuenta: '006-006-006-006',
-    tipoContacto: 'Correo',
-    tipificacion: 'Promesa de Pago',
-    cuota: 2,
-    monto: 12000,       // montoAcuerdo(36000) / totalCuotas(3) = 12000
-    fechaVencimiento: '2026-03-21',
-    agente: 'Carlos Méndez',
-    estado: 'Pagado',
-    moneda: 'COP',
-    deudaTotal: 36000,
-    fechaCreacion: '2026-03-08',
-    montoAcuerdo: 36000,
-    totalCuotas: 3,
-  },
-  {
-    id: 'CUO-007',
-    producto: 'BCP Castigo',
-    identificacion: '9988776655',
-    nombre: 'Diego Fernando Rojas Paredes',
-    cuenta: '007-007-007-007',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Negociación Exitosa',
-    cuota: 2,
-    monto: 9800,        // montoAcuerdo(29400) / totalCuotas(3) = 9800
-    fechaVencimiento: '2026-03-21',
-    agente: 'Ana Martínez',
-    estado: 'Pendiente',
-    moneda: 'COP',
-    deudaTotal: 29400,
-    fechaCreacion: '2026-03-14',
-    montoAcuerdo: 29400,
-    totalCuotas: 3,
-  },
-  {
-    id: 'CUO-008',
-    producto: 'Scotiabank Mora',
-    identificacion: '1122334455',
-    nombre: 'Patricia Elena Gutiérrez Herrera',
-    cuenta: '008-008-008-008',
-    tipoContacto: 'WhatsApp',
-    tipificacion: 'Convenio de Pago',
-    cuota: 5,
-    monto: 18500,       // montoAcuerdo(92500) / totalCuotas(5) = 18500
-    fechaVencimiento: '2026-03-21',
-    agente: 'Pedro Sánchez',
-    estado: 'Pendiente',
-    moneda: 'COP',
-    deudaTotal: 92500,
-    fechaCreacion: '2026-03-02',
-    montoAcuerdo: 92500,
-    totalCuotas: 5,
-  },
-  {
-    id: 'CUO-009',
-    producto: 'BBVA Vehicular Premium',
-    identificacion: '6677889900',
-    nombre: 'Jorge Luis Fernández Salazar',
-    cuenta: '009-009-009-009',
-    tipoContacto: 'Presencial',
-    tipificacion: 'Promesa de Pago',
-    cuota: 1,
-    monto: 25000,       // montoAcuerdo(75000) / totalCuotas(3) = 25000
-    fechaVencimiento: '2026-03-21',
-    agente: 'María González',
-    estado: 'Pagado',
-    moneda: 'COP',
-    deudaTotal: 75000,
-    fechaCreacion: '2026-03-18',
-    montoAcuerdo: 75000,
-    totalCuotas: 3,
-  },
-  {
-    id: 'CUO-010',
-    producto: 'Interbank Tarjetas',
-    identificacion: '2233445566',
-    nombre: 'Sofía Alejandra Moreno Campos',
-    cuenta: '010-010-010-010',
-    tipoContacto: 'Correo',
-    tipificacion: 'Negociación Exitosa',
-    cuota: 3,
-    monto: 7200,        // montoAcuerdo(21600) / totalCuotas(3) = 7200
-    fechaVencimiento: '2026-03-21',
-    agente: 'Carlos Méndez',
-    estado: 'Pendiente',
-    moneda: 'COP',
-    deudaTotal: 21600,
-    fechaCreacion: '2026-03-06',
-    montoAcuerdo: 21600,
-    totalCuotas: 3,
-  },
-];
+/** Fila del API -> fila de la tabla. */
+function aCuota(c: CuotaApi): Cuota {
+  return {
+    id: c.idcuota,
+    idacuerdo: c.idacuerdo,
+    producto: c.producto,
+    identificacion: c.identificacion,
+    nombre: c.nombrecompleto ?? '',
+    cuenta: c.cuenta,
+    tipoContacto: c.tipo_contacto,
+    tipificacion: c.tipificacion ?? '',
+    cuota: c.nrocuota,
+    monto: Number(c.montocuota),
+    fechaVencimiento: c.fechacompromiso,
+    agente: c.agente,
+    estado: c.estadocuota,
+    moneda: c.moneda ?? 'PEN',
+    deudaTotal: Number(c.deudatotal ?? 0),
+    fechaCreacion: c.fechacreacion,
+    montoAcuerdo: Number(c.montonegociado),
+    totalCuotas: c.cantidadcuotas,
+  };
+}
 
 export function Cuotas() {
-  // Hook del contexto de acuerdos
-  const { acuerdos, preAcuerdos } = useAcuerdos();
+  const [cuotas, setCuotas] = useState<Cuota[]>([]);
+  const [buscando, setBuscando] = useState(false);
+  const productosActivos = useProductosActivos();
 
   // Estados del formulario de búsqueda (lo que el usuario está editando)
   const fechaActual = obtenerFechaActual();
@@ -298,56 +123,13 @@ export function Cuotas() {
   // NOTA: Este módulo muestra las cuotas de los acuerdos aprobados.
   // Los registros se generan automáticamente según el número de cuotas definido en cada acuerdo.
 
-  // Generar cuotas a partir de los acuerdos del contexto
-  const cuotasDelContexto = useMemo(() => {
-    const cuotasGeneradas: Cuota[] = [];
-    const todosLosAcuerdos = [...acuerdos, ...preAcuerdos];
-
-    todosLosAcuerdos.forEach((acuerdo, idx) => {
-      if (acuerdo.detalleCuotas && acuerdo.detalleCuotas.length > 0) {
-        acuerdo.detalleCuotas.forEach((cuota, cuotaIdx) => {
-          cuotasGeneradas.push({
-            id: `${acuerdo.id}-CUO-${cuotaIdx + 1}`,
-            producto: acuerdo.producto,
-            identificacion: acuerdo.identificacion,
-            nombre: acuerdo.nombre,
-            cuenta: acuerdo.cuenta,
-            tipoContacto: 'Teléfono',
-            tipificacion: acuerdo.tipificacion,
-            cuota: typeof cuota.nro === 'number' ? cuota.nro : cuota.nro === 'CI' ? 0 : acuerdo.cuotas,
-            monto: cuota.montoCuota,
-            fechaVencimiento: cuota.fechaCuota,
-            agente: acuerdo.agente,
-            estado: acuerdo.estado,
-            moneda: acuerdo.moneda,
-            deudaTotal: acuerdo.deudaTotal,
-            fechaCreacion: acuerdo.fechaCreacion,
-            montoAcuerdo: acuerdo.montoNegociado,
-            totalCuotas: acuerdo.cuotas,
-          });
-        });
-      }
-    });
-
-    return cuotasGeneradas;
-  }, [acuerdos, preAcuerdos]);
-
-  // Combinar datos simulados con datos del contexto
-  const todasLasCuotas = [...cuotasSimuladas, ...cuotasDelContexto];
-
-  // Obtener valores únicos para filtros (función auxiliar)
-  const obtenerValoresUnicos = (campo: keyof Cuota): string[] => {
-    const valores = todasLasCuotas.map(c => String(c[campo]));
-    return [...new Set(valores)].sort();
-  };
-
-  // CRÍTICO: Memoizar valores únicos para evitar recalcularlos en cada render
-  const valoresUnicosProducto = useMemo(() => obtenerValoresUnicos('producto'), [acuerdos, preAcuerdos]);
-  const valoresUnicosTipoContacto = useMemo(() => obtenerValoresUnicos('tipoContacto'), [acuerdos, preAcuerdos]);
-  const valoresUnicosTipificacion = useMemo(() => obtenerValoresUnicos('tipificacion'), [acuerdos, preAcuerdos]);
-  const valoresUnicosFechaVencimiento = useMemo(() => obtenerValoresUnicos('fechaVencimiento'), [acuerdos, preAcuerdos]);
-  const valoresUnicosAgente = useMemo(() => obtenerValoresUnicos('agente'), [acuerdos, preAcuerdos]);
-  const valoresUnicosEstado = useMemo(() => obtenerValoresUnicos('estado'), [acuerdos, preAcuerdos]);
+  // Valores de los filtros de columna, sobre lo cargado
+  const valoresUnicosProducto = useMemo(() => valoresUnicos(cuotas, (c) => c.producto), [cuotas]);
+  const valoresUnicosTipoContacto = useMemo(() => valoresUnicos(cuotas, (c) => c.tipoContacto), [cuotas]);
+  const valoresUnicosTipificacion = useMemo(() => valoresUnicos(cuotas, (c) => c.tipificacion), [cuotas]);
+  const valoresUnicosFechaVencimiento = useMemo(() => valoresUnicos(cuotas, (c) => c.fechaVencimiento), [cuotas]);
+  const valoresUnicosAgente = useMemo(() => valoresUnicos(cuotas, (c) => c.agente), [cuotas]);
+  const valoresUnicosEstado = useMemo(() => valoresUnicos(cuotas, (c) => c.estado), [cuotas]);
 
   // Manejar selección de productos (simular multi-select básico)
   const toggleProducto = (producto: string) => {
@@ -358,14 +140,49 @@ export function Cuotas() {
     );
   };
 
-  // Función de búsqueda - Aplica los filtros del formulario a la tabla
-  const handleBuscar = () => {
+  // Función de búsqueda: cuotas de acuerdos por fecha de vencimiento y producto
+  const handleBuscar = async () => {
+    if (!fechaDesde && !fechaHasta && productosSeleccionados.length === 0) {
+      toast.error('Indique un rango de fechas o seleccione productos');
+      return;
+    }
+    if (fechaDesde && fechaHasta && fechaDesde > fechaHasta) {
+      toast.error('La fecha desde no puede ser mayor que la fecha hasta');
+      return;
+    }
+
+    setBuscando(true);
+    try {
+      const { datos, truncado } = await cargarPaginas((cursor) =>
+        getCuotas({
+          tipo: 'acuerdo',
+          desde: fechaDesde || undefined,
+          hasta: fechaHasta || undefined,
+          idproducto: productosSeleccionados.length > 0 ? productosSeleccionados : undefined,
+          limit: 500,
+          cursor,
+        })
+      );
+      setCuotas(datos.map(aCuota));
+      if (truncado) notificar.info('Se muestran las primeras cuotas por vencimiento; acote la búsqueda para ver el resto');
+    } catch (e) {
+      setCuotas([]);
+      toast.error(mensajeError(e, 'No se pudo realizar la búsqueda'));
+    } finally {
+      setBuscando(false);
+    }
     setFechaDesdeAplicado(fechaDesde);
     setFechaHastaAplicado(fechaHasta);
     setProductosSeleccionadosAplicado([...productosSeleccionados]);
     setMostrarResultados(true);
     setPaginaActual(1);
   };
+
+  // Al entrar se muestran las cuotas que vencen hoy.
+  useEffect(() => {
+    handleBuscar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Aplicar filtros de columna para selects
   const toggleFiltroColumna = (columna: keyof FiltrosColumna, valor: string) => {
@@ -395,22 +212,7 @@ export function Cuotas() {
 
   // Filtrar cuotas - Usa los estados APLICADOS (no los del formulario)
   const cuotasFiltradas = useMemo(() => {
-    let resultados = todasLasCuotas;
-
-    // Aplicar búsqueda principal por fecha de vencimiento (usando valores aplicados)
-    if (mostrarResultados) {
-      if (fechaDesdeAplicado) {
-        resultados = resultados.filter(c => c.fechaVencimiento >= fechaDesdeAplicado);
-      }
-      if (fechaHastaAplicado) {
-        resultados = resultados.filter(c => c.fechaVencimiento <= fechaHastaAplicado);
-      }
-
-      // Filtrar por productos seleccionados (valores aplicados)
-      if (productosSeleccionadosAplicado.length > 0) {
-        resultados = resultados.filter(c => productosSeleccionadosAplicado.includes(c.producto));
-      }
-    }
+    let resultados = cuotas;
 
     // Aplicar filtros de columna (Select con arrays)
     if (filtrosColumna.producto.length > 0) {
@@ -447,7 +249,7 @@ export function Cuotas() {
     }
 
     return resultados;
-  }, [todasLasCuotas, mostrarResultados, fechaDesdeAplicado, fechaHastaAplicado, productosSeleccionadosAplicado, filtrosColumna]);
+  }, [cuotas, filtrosColumna]);
 
   // Calcular paginación
   const totalPaginas = Math.ceil(cuotasFiltradas.length / registrosPorPagina);
@@ -455,20 +257,9 @@ export function Cuotas() {
   const indiceFin = indiceInicio + registrosPorPagina;
   const cuotasPaginadas = cuotasFiltradas.slice(indiceInicio, indiceFin);
 
-  // Formatear moneda
-  const formatearMoneda = (valor: number) => {
-    return new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0,
-    }).format(valor);
-  };
-
-  // Formatear fecha
-  const formatearFecha = (fecha: string) => {
-    const [year, month, day] = fecha.split('-');
-    return `${day}/${month}/${year}`;
-  };
+  // Formatear moneda y fecha
+  const formatearMoneda = (valor: number, moneda = 'PEN') => formatearMonedaBase(valor, moneda);
+  const formatearFecha = (fecha: string) => formatearFechaBase(fecha);
 
   // Función para abrir el modal de edición
   const abrirEdicionCuota = (cuota: Cuota) => {
@@ -535,17 +326,17 @@ export function Cuotas() {
                     <div className="max-h-60 overflow-y-auto p-1">
                       {productosActivos.map(producto => (
                         <div
-                          key={producto}
+                          key={producto.idproducto}
                           className="flex items-center px-2 py-0.5.5 cursor-pointer hover:bg-gray-100 rounded-sm"
-                          onClick={() => toggleProducto(producto)}
+                          onClick={() => toggleProducto(producto.idproducto)}
                         >
                           <input
                             type="checkbox"
-                            checked={productosSeleccionados.includes(producto)}
+                            checked={productosSeleccionados.includes(producto.idproducto)}
                             onChange={() => {}}
                             className="mr-2"
                           />
-                          <span className="text-sm">{producto}</span>
+                          <span className="text-sm">{producto.nombre}</span>
                         </div>
                       ))}
                     </div>
@@ -556,9 +347,9 @@ export function Cuotas() {
 
             {/* Botón Buscar */}
             <div className="w-32">
-              <Button size="sm" onClick={handleBuscar} className="w-full h-7 text-xs px-3">
+              <Button size="sm" onClick={handleBuscar} disabled={buscando} className="w-full h-7 text-xs px-3">
                 <Search className="w-3 h-3 mr-1" />
-                Buscar
+                {buscando ? 'Buscando...' : 'Buscar'}
               </Button>
             </div>
           </div>
@@ -779,7 +570,7 @@ export function Cuotas() {
                       </td>
                       <td className="border border-slate-300 px-2 py-1 text-xs text-right">
                         <div className="truncate">
-                          {formatearMoneda(cuota.monto)}
+                          {formatearMoneda(cuota.monto, cuota.moneda)}
                         </div>
                       </td>
                       <td className="border border-slate-300 px-2 py-1 text-xs">
@@ -863,7 +654,9 @@ export function Cuotas() {
       <ModalEdicionCuota
         open={modalEdicionAbierto}
         onOpenChange={setModalEdicionAbierto}
-        cuota={cuotaSeleccionada}
+        idacuerdo={cuotaSeleccionada?.idacuerdo ?? null}
+        idcuota={cuotaSeleccionada?.id ?? null}
+        onActualizado={handleBuscar}
       />
     </div>
   );

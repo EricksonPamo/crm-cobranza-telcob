@@ -1,4 +1,6 @@
 import { useState, useMemo } from 'react';
+import { toast as notificar } from 'sonner';
+import { toast } from '@/app/lib/mensajes';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -6,12 +8,19 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Popover, PopoverTrigger, PopoverContent } from '../ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
-import { Textarea } from '../ui/textarea';
-import { Search, ChevronLeft, ChevronRight, ChevronDown, Eye, User, FileText } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, ChevronDown, Eye, FileText, Phone, CalendarClock, UserRound, HandCoins, Package, Database } from 'lucide-react';
+import { getGestiones, type FiltrosGestiones, type Gestion as GestionApi } from '../../lib/db';
+import { formatearFecha as formatearFechaBase, formatearMoneda as formatearMonedaBase, fechaLocal, mensajeError } from '../../lib/formato';
+import { cargarPaginas, useProductosActivos, valoresUnicos } from '../../lib/listados';
 
 // Tipos de datos
 interface Gestion {
   id: string;
+  moneda: string;
+  hora: string;
+  tipoRegistro: string;
+  codtipo: string;
+  base: string;
   producto: string;
   identificacion: string;
   cuenta: string;
@@ -37,169 +46,52 @@ interface FiltrosColumna {
   agente: string[];
 }
 
-// Productos simulados
-const productosActivos = [
-  'BCP Castigo',
-  'Scotiabank Mora',
-  'BBVA Vehicular Premium',
-  'Interbank Tarjetas',
-  'Banco Pichincha',
-  'Crediscotia Premium'
-];
+const ETIQUETA_REGISTRO: Record<string, string> = {
+  gestion: '',
+  acuerdo: 'Acuerdo',
+  pago: 'Pago',
+  reprogramacion: 'Reprogramación',
+  cambio_estado: 'Cambio de estado',
+};
 
-// Datos simulados de gestiones
-const gestionesSimuladas: Gestion[] = [
-  {
-    id: '1',
-    producto: 'BCP Castigo',
-    identificacion: '1234567890',
-    cuenta: '001-001-001-001',
-    nombre: 'Juan Carlos Pérez García',
-    telefono: '3101234567',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Promesa de Pago',
-    montoAcuerdo: 1000000,
-    cuotas: 3,
-    observacion: 'Cliente acepta pago en 3 cuotas mensuales',
-    fechaGestion: '2026-03-10',
-    agente: 'María González',
-  },
-  {
-    id: '2',
-    producto: 'Scotiabank Mora',
-    identificacion: '1234567890',
-    cuenta: '002-002-002-002',
-    nombre: 'Juan Carlos Pérez García',
-    telefono: '3101234567',
-    tipoContacto: 'Correo',
-    tipificacion: 'Convenio de Pago',
-    montoAcuerdo: 3000000,
-    cuotas: 6,
-    observacion: 'Convenio firmado con descuento del 15%',
-    fechaGestion: '2026-03-11',
-    agente: 'Carlos Méndez',
-  },
-  {
-    id: '3',
-    producto: 'BBVA Vehicular Premium',
-    identificacion: '0987654321',
-    cuenta: '003-003-003-003',
-    nombre: 'María Fernanda López Rodríguez',
-    telefono: '3101234567',
-    tipoContacto: 'Presencial',
-    tipificacion: 'Solicitud Prórroga',
-    montoAcuerdo: 0,
-    cuotas: 0,
-    observacion: 'Cliente solicita ampliación de plazo 30 días',
-    fechaGestion: '2026-03-08',
-    agente: 'Ana Martínez',
-  },
-  {
-    id: '4',
-    producto: 'Interbank Tarjetas',
-    identificacion: '5555666677',
-    cuenta: '004-004-004-004',
-    nombre: 'Carlos Alberto Ramírez Santos',
-    telefono: '3101234567',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Promesa de Pago',
-    montoAcuerdo: 600000,
-    cuotas: 2,
-    observacion: 'Pago inicial 40% y saldo en 2 cuotas',
-    fechaGestion: '2026-03-12',
-    agente: 'María González',
-  },
-  {
-    id: '5',
-    producto: 'BCP Castigo',
-    identificacion: '4567891230',
-    cuenta: '005-005-005-005',
-    nombre: 'Ana Patricia Silva Morales',
-    telefono: '3101234567',
-    tipoContacto: 'WhatsApp',
-    tipificacion: 'No Contacto',
-    montoAcuerdo: 0,
-    cuotas: 0,
-    observacion: 'Número no contesta, buzón de voz lleno',
-    fechaGestion: '2026-03-09',
-    agente: 'Pedro Sánchez',
-  },
-  {
-    id: '6',
-    producto: 'Banco Pichincha',
-    identificacion: '7788990011',
-    cuenta: '006-006-006-006',
-    nombre: 'Roberto Andrés Vega Núñez',
-    telefono: '3101234567',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Negociación Exitosa',
-    montoAcuerdo: 2500000,
-    cuotas: 5,
-    observacion: 'Descuento por pronto pago aplicado',
-    fechaGestion: '2026-03-10',
-    agente: 'Ana Martínez',
-  },
-  {
-    id: '7',
-    producto: 'Crediscotia Premium',
-    identificacion: '3344556677',
-    cuenta: '007-007-007-007',
-    nombre: 'Laura Beatriz Castro Díaz',
-    telefono: '3101234567',
-    tipoContacto: 'Correo',
-    tipificacion: 'Cliente Reclama',
-    montoAcuerdo: 0,
-    cuotas: 0,
-    observacion: 'Solicita revisión de intereses y cargos',
-    fechaGestion: '2026-03-11',
-    agente: 'Carlos Méndez',
-  },
-  {
-    id: '8',
-    producto: 'Scotiabank Mora',
-    identificacion: '9988776655',
-    cuenta: '008-008-008-008',
-    nombre: 'Diego Fernando Rojas Paredes',
-    telefono: '3101234567',
-    tipoContacto: 'Teléfono',
-    tipificacion: 'Promesa de Pago',
-    montoAcuerdo: 800000,
-    cuotas: 4,
-    observacion: 'Comprometido a pagar antes de fin de mes',
-    fechaGestion: '2026-03-12',
-    agente: 'María González',
-  },
-  {
-    id: '9',
-    producto: 'BBVA Vehicular Premium',
-    identificacion: '1122334455',
-    cuenta: '009-009-009-009',
-    nombre: 'Patricia Elena Gutiérrez Herrera',
-    telefono: '3101234567',
-    tipoContacto: 'Presencial',
-    tipificacion: 'Convenio de Pago',
-    montoAcuerdo: 4500000,
-    cuotas: 8,
-    observacion: 'Firma de convenio con garantía vehicular',
-    fechaGestion: '2026-03-09',
-    agente: 'Pedro Sánchez',
-  },
-  {
-    id: '10',
-    producto: 'Interbank Tarjetas',
-    identificacion: '6677889900',
-    cuenta: '010-010-010-010',
-    nombre: 'Jorge Luis Fernández Salazar',
-    telefono: '3101234567',
-    tipoContacto: 'WhatsApp',
-    tipificacion: 'Solicitud Descuento',
-    montoAcuerdo: 1200000,
-    cuotas: 1,
-    observacion: 'Pago único con descuento del 20%',
-    fechaGestion: '2026-03-10',
-    agente: 'Ana Martínez',
-  },
-];
+/** Colores suaves del resultado de la gestion, por codigo de tipificacion. */
+const COLOR_CODTIPO: Record<string, string> = {
+  CD: 'bg-green-100 text-green-700 border-green-200',
+  CI: 'bg-yellow-100 text-yellow-800 border-yellow-200',
+  NC: 'bg-red-100 text-red-700 border-red-200',
+};
+/** Tipificaciones de acuerdo (promesa, convenio, preacuerdo, pago): son por cuenta. */
+const CODTIPO_POR_CUENTA = ['PP', 'CV', 'PA', 'PG'];
+const COLOR_CODTIPO_OTRO = 'bg-indigo-100 text-indigo-700 border-indigo-200';
+
+function iniciales(nombre: string): string {
+  return nombre.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
+}
+
+/** Fila del API -> fila de la tabla. */
+function aGestion(g: GestionApi): Gestion {
+  const fecha = new Date(g.fechagestion);
+  return {
+    id: g.idgestion,
+    producto: g.producto,
+    identificacion: g.identificacion,
+    cuenta: g.cuenta ?? '',
+    nombre: g.nombrecompleto ?? '',
+    telefono: g.telefono ?? '',
+    tipoContacto: g.tipo_contacto,
+    tipificacion: [g.tipificacion, ETIQUETA_REGISTRO[g.tipo_registro]].filter(Boolean).join(' · '),
+    montoAcuerdo: Number(g.monto_acuerdo ?? 0),
+    cuotas: g.cuotas ?? 0,
+    observacion: g.observacion ?? '',
+    fechaGestion: fechaLocal(fecha),
+    hora: fecha.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }),
+    agente: g.agente,
+    moneda: 'PEN',
+    tipoRegistro: g.tipo_registro,
+    codtipo: g.codtipotipificacion ?? '',
+    base: g.base ?? '',
+  };
+}
 
 export function Gestiones() {
   // Estados de búsqueda
@@ -210,9 +102,12 @@ export function Gestiones() {
   const [productosSeleccionados, setProductosSeleccionados] = useState<string[]>([]);
   const [mostrarResultados, setMostrarResultados] = useState(true);
   const [busquedaRealizada, setBusquedaRealizada] = useState(false);
+  const [gestiones, setGestiones] = useState<Gestion[]>([]);
+  const [buscando, setBuscando] = useState(false);
+  const productosActivos = useProductosActivos();
 
   // Estados de filtros de columnas
-  const [filtrosColumna, setFiltrosColumna] = useState<FiltrosColumna>({
+  const FILTROS_COLUMNA_VACIOS: FiltrosColumna = {
     producto: [],
     identificacion: '',
     nombre: '',
@@ -221,7 +116,8 @@ export function Gestiones() {
     tipificacion: [],
     fechaGestion: [],
     agente: [],
-  });
+  };
+  const [filtrosColumna, setFiltrosColumna] = useState<FiltrosColumna>(FILTROS_COLUMNA_VACIOS);
 
   // Estado de paginación
   const [paginaActual, setPaginaActual] = useState(1);
@@ -231,18 +127,12 @@ export function Gestiones() {
   const [gestionSeleccionada, setGestionSeleccionada] = useState<Gestion | null>(null);
   const [modalDetalleAbierto, setModalDetalleAbierto] = useState(false);
 
-  // Obtener valores únicos para filtros (función auxiliar)
-  const obtenerValoresUnicos = (campo: keyof Gestion): string[] => {
-    const valores = gestionesSimuladas.map(g => String(g[campo]));
-    return [...new Set(valores)].sort();
-  };
-
-  // CRÍTICO: Memoizar valores únicos para evitar recalcularlos en cada render
-  const valoresUnicosProducto = useMemo(() => obtenerValoresUnicos('producto'), []);
-  const valoresUnicosTipoContacto = useMemo(() => obtenerValoresUnicos('tipoContacto'), []);
-  const valoresUnicosTipificacion = useMemo(() => obtenerValoresUnicos('tipificacion'), []);
-  const valoresUnicosFechaGestion = useMemo(() => obtenerValoresUnicos('fechaGestion'), []);
-  const valoresUnicosAgente = useMemo(() => obtenerValoresUnicos('agente'), []);
+  // Valores de los filtros de columna, sobre lo cargado
+  const valoresUnicosProducto = useMemo(() => valoresUnicos(gestiones, (g) => g.producto), [gestiones]);
+  const valoresUnicosTipoContacto = useMemo(() => valoresUnicos(gestiones, (g) => g.tipoContacto), [gestiones]);
+  const valoresUnicosTipificacion = useMemo(() => valoresUnicos(gestiones, (g) => g.tipificacion), [gestiones]);
+  const valoresUnicosFechaGestion = useMemo(() => valoresUnicos(gestiones, (g) => g.fechaGestion).reverse(), [gestiones]);
+  const valoresUnicosAgente = useMemo(() => valoresUnicos(gestiones, (g) => g.agente), [gestiones]);
 
   // Manejar selección de productos (simular multi-select básico)
   const toggleProducto = (producto: string) => {
@@ -253,10 +143,61 @@ export function Gestiones() {
     );
   };
 
-  // Función de búsqueda
-  const handleBuscar = () => {
+  // Función de búsqueda: los criterios principales van al servidor
+  const handleBuscar = async () => {
+    const filtros: FiltrosGestiones = { limit: 500 };
+    if (productosSeleccionados.length > 0) filtros.idproducto = productosSeleccionados;
+    const valor = valorBusqueda.trim();
+    if (buscarPor === 'fechaCreacion') {
+      // Rango Desde/Hasta (ambos incluidos); con solo uno, el rango queda abierto.
+      if (fechaDesde && fechaHasta && fechaDesde > fechaHasta) {
+        toast.error('La fecha desde no puede ser mayor que la fecha hasta');
+        return;
+      }
+      if ((fechaDesde && fechaDesde > fechaLocal()) || (fechaHasta && fechaHasta > fechaLocal())) {
+        toast.error('Las fechas no pueden ser posteriores a hoy');
+        return;
+      }
+      if (fechaDesde) filtros.desde = fechaDesde;
+      if (fechaHasta) filtros.hasta = fechaHasta;
+    } else if (valor) {
+      if (buscarPor === 'telefono' && !/^\d{9}$/.test(valor)) {
+        toast.error('El teléfono debe tener 9 dígitos');
+        return;
+      }
+      (filtros as Record<string, unknown>)[buscarPor] = valor;
+    }
+    if (Object.keys(filtros).length === 1) {
+      toast.error('Ingrese un valor de búsqueda, un rango de fechas o seleccione productos');
+      return;
+    }
+
+    setBuscando(true);
+    try {
+      const { datos, truncado } = await cargarPaginas((cursor) => getGestiones({ ...filtros, cursor } as FiltrosGestiones));
+      setGestiones(datos.map(aGestion));
+      if (truncado) notificar.info('Se muestran las gestiones más recientes; acote la búsqueda para ver el resto');
+      else if (datos.length === 0) toast.info('No se encontraron gestiones');
+    } catch (e) {
+      setGestiones([]);
+      toast.error(mensajeError(e, 'No se pudo realizar la búsqueda'));
+    } finally {
+      setBuscando(false);
+    }
     setMostrarResultados(true);
     setBusquedaRealizada(true);
+    setPaginaActual(1);
+  };
+
+  // Al cambiar el tipo de busqueda la tabla vuelve a su estado inicial.
+  const cambiarBuscarPor = (valor: string) => {
+    setBuscarPor(valor);
+    setValorBusqueda('');
+    setFechaDesde('');
+    setFechaHasta('');
+    setGestiones([]);
+    setBusquedaRealizada(false);
+    setFiltrosColumna(FILTROS_COLUMNA_VACIOS);
     setPaginaActual(1);
   };
 
@@ -293,30 +234,7 @@ export function Gestiones() {
       return [];
     }
 
-    let resultados = gestionesSimuladas;
-
-    // Aplicar búsqueda principal
-    if (mostrarResultados) {
-      if (buscarPor === 'fechaCreacion') {
-        if (fechaDesde) {
-          resultados = resultados.filter(g => g.fechaGestion >= fechaDesde);
-        }
-        if (fechaHasta) {
-          resultados = resultados.filter(g => g.fechaGestion <= fechaHasta);
-        }
-      } else if (valorBusqueda) {
-        const valorLower = valorBusqueda.toLowerCase();
-        resultados = resultados.filter(g => {
-          const campo = g[buscarPor as keyof Gestion];
-          return String(campo).toLowerCase().includes(valorLower);
-        });
-      }
-
-      // Filtrar por productos seleccionados
-      if (productosSeleccionados.length > 0) {
-        resultados = resultados.filter(g => productosSeleccionados.includes(g.producto));
-      }
-    }
+    let resultados = gestiones;
 
     // Aplicar filtros de columna (Select con arrays)
     if (filtrosColumna.producto.length > 0) {
@@ -350,7 +268,7 @@ export function Gestiones() {
     }
 
     return resultados;
-  }, [busquedaRealizada, mostrarResultados, buscarPor, valorBusqueda, fechaDesde, fechaHasta, productosSeleccionados, filtrosColumna]);
+  }, [busquedaRealizada, gestiones, filtrosColumna]);
 
   // Calcular paginación
   const totalPaginas = Math.ceil(gestionesFiltradas.length / registrosPorPagina);
@@ -358,20 +276,9 @@ export function Gestiones() {
   const indiceFin = indiceInicio + registrosPorPagina;
   const gestionesPaginadas = gestionesFiltradas.slice(indiceInicio, indiceFin);
 
-  // Formatear moneda
-  const formatearMoneda = (valor: number) => {
-    return new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0,
-    }).format(valor);
-  };
-
-  // Formatear fecha
-  const formatearFecha = (fecha: string) => {
-    const [year, month, day] = fecha.split('-');
-    return `${day}/${month}/${year}`;
-  };
+  // Formatear moneda y fecha
+  const formatearMoneda = (valor: number, moneda = 'PEN') => formatearMonedaBase(valor, moneda);
+  const formatearFecha = (fecha: string) => formatearFechaBase(fecha);
 
   // Función para abrir el modal de detalle
   const abrirDetalleGestion = (gestion: Gestion) => {
@@ -388,7 +295,7 @@ export function Gestiones() {
             {/* Buscar por */}
             <div className="w-48">
               <Label htmlFor="buscar-por">Buscar por</Label>
-              <Select value={buscarPor} onValueChange={(value) => setBuscarPor(value)}>
+              <Select value={buscarPor} onValueChange={cambiarBuscarPor}>
                 <SelectTrigger id="buscar-por" className="!h-7 !py-1 text-xs border-sky-500">
                   <SelectValue />
                 </SelectTrigger>
@@ -396,27 +303,54 @@ export function Gestiones() {
                   <SelectItem value="identificacion">Identificación</SelectItem>
                   <SelectItem value="cuenta">Cuenta</SelectItem>
                   <SelectItem value="nombre">Nombre</SelectItem>
+                  <SelectItem value="telefono">Teléfono</SelectItem>
                   <SelectItem value="fechaCreacion">Fecha Creación</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
-            {/* Valor */}
-            <div className="w-60">
-              <Label htmlFor="valor-busqueda">Valor</Label>
-              <Input
-                id="valor-busqueda"
-                placeholder="Ingrese el valor a buscar..."
-                value={valorBusqueda}
-                onChange={(e) => setValorBusqueda(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    handleBuscar();
-                  }
-                }}
-                className="h-7 text-xs border-sky-500"
-              />
-            </div>
+            {/* Valor: texto, o rango Desde/Hasta cuando se busca por fecha */}
+            {buscarPor !== 'fechaCreacion' ? (
+              <div className="w-60">
+                <Label htmlFor="valor-busqueda">Valor</Label>
+                <Input
+                  id="valor-busqueda"
+                  placeholder="Ingrese el valor a buscar..."
+                  value={valorBusqueda}
+                  onChange={(e) => setValorBusqueda(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleBuscar(); }}
+                  className="h-7 text-xs border-sky-500"
+                />
+              </div>
+            ) : (
+              <>
+                <div className="w-40">
+                  <Label htmlFor="fecha-desde">Desde</Label>
+                  <Input
+                    id="fecha-desde"
+                    type="date"
+                    max={fechaHasta || fechaLocal()}
+                    value={fechaDesde}
+                    onChange={(e) => setFechaDesde(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleBuscar(); }}
+                    className="h-7 text-xs border-sky-500"
+                  />
+                </div>
+                <div className="w-40">
+                  <Label htmlFor="fecha-hasta">Hasta</Label>
+                  <Input
+                    id="fecha-hasta"
+                    type="date"
+                    min={fechaDesde || undefined}
+                    max={fechaLocal()}
+                    value={fechaHasta}
+                    onChange={(e) => setFechaHasta(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleBuscar(); }}
+                    className="h-7 text-xs border-sky-500"
+                  />
+                </div>
+              </>
+            )}
 
             {/* Espaciador flexible */}
             <div className="flex-1"></div>
@@ -438,17 +372,17 @@ export function Gestiones() {
                     <div className="max-h-60 overflow-y-auto p-1">
                       {productosActivos.map(producto => (
                         <div
-                          key={producto}
+                          key={producto.idproducto}
                           className="flex items-center px-2 py-0.5.5 cursor-pointer hover:bg-gray-100 rounded-sm"
-                          onClick={() => toggleProducto(producto)}
+                          onClick={() => toggleProducto(producto.idproducto)}
                         >
                           <input
                             type="checkbox"
-                            checked={productosSeleccionados.includes(producto)}
+                            checked={productosSeleccionados.includes(producto.idproducto)}
                             onChange={() => {}}
                             className="mr-2"
                           />
-                          <span className="text-sm">{producto}</span>
+                          <span className="text-sm">{producto.nombre}</span>
                         </div>
                       ))}
                     </div>
@@ -459,9 +393,9 @@ export function Gestiones() {
 
             {/* Botón Buscar */}
             <div className="w-32">
-              <Button size="sm" onClick={handleBuscar} className="w-full h-7 text-xs px-3">
+              <Button size="sm" onClick={handleBuscar} disabled={buscando} className="w-full h-7 text-xs px-3">
                 <Search className="w-3 h-3 mr-1" />
-                Buscar
+                {buscando ? 'Buscando...' : 'Buscar'}
               </Button>
             </div>
           </div>
@@ -580,7 +514,7 @@ export function Gestiones() {
                     <th className="border border-sky-500 px-2 py-1.5 text-center text-sm font-bold text-slate-700 w-[100px]">
                       Observación
                     </th>
-                    <th className="border border-sky-500 px-2 py-1.5 text-center text-sm font-bold text-slate-700 w-28">
+                    <th className="border border-sky-500 px-2 py-1.5 text-center text-sm font-bold text-slate-700 w-40">
                       <div className="space-y-1">
                         <div>Fecha Gestión</div>
                         <Select
@@ -661,7 +595,7 @@ export function Gestiones() {
                       </td>
                       <td className="border border-slate-300 px-2 py-0.5 text-xs text-right">
                         <div className="truncate">
-                          {gestion.montoAcuerdo > 0 ? formatearMoneda(gestion.montoAcuerdo) : '-'}
+                          {gestion.montoAcuerdo > 0 ? formatearMoneda(gestion.montoAcuerdo, gestion.moneda) : '-'}
                         </div>
                       </td>
                       <td className="border border-slate-300 px-2 py-0.5 text-xs text-center">
@@ -676,7 +610,7 @@ export function Gestiones() {
                       </td>
                       <td className="border border-slate-300 px-2 py-0.5 text-xs">
                         <div className="truncate">
-                          {formatearFecha(gestion.fechaGestion)}
+                          {formatearFecha(gestion.fechaGestion)} {gestion.hora}
                         </div>
                       </td>
                       <td className="border border-slate-300 px-2 py-0.5 text-xs">
@@ -689,7 +623,8 @@ export function Gestiones() {
                           variant="ghost"
                           size="sm"
                           onClick={() => abrirDetalleGestion(gestion)}
-                          className="h-8 w-8 p-0"
+                          title="Ver detalle de la gestión"
+                          className="h-8 w-8 p-0 bg-sky-100 text-sky-700 ring-sky-200 hover:bg-sky-200 hover:text-sky-800 hover:ring-sky-300"
                         >
                           <Eye className="w-4 h-4" />
                         </Button>
@@ -743,7 +678,7 @@ export function Gestiones() {
       {/* Modal de detalle */}
       <Dialog open={modalDetalleAbierto} onOpenChange={setModalDetalleAbierto}>
         <DialogContent
-          className="text-xs max-w-lg w-full max-h-[90vh] overflow-y-auto bg-gradient-to-br from-slate-50 to-white"
+          className="text-xs sm:max-w-3xl w-full max-h-[90vh] overflow-y-auto bg-gradient-to-br from-slate-50 to-white"
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
           <DialogHeader className="bg-gradient-to-r from-sky-100 to-indigo-100 -mx-6 -mt-6 px-4 py-2 rounded-t-lg mb-2 border-b border-sky-200">
@@ -754,72 +689,83 @@ export function Gestiones() {
           </DialogHeader>
           <div>
             {gestionSeleccionada && (
-              <div className="space-y-2 px-1">
-                {/* Información del Cliente */}
-                <div className="bg-sky-50 rounded-lg p-2 border-2 border-sky-500">
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <User className="w-4 h-4 text-sky-500" />
-                    <h3 className="text-sm font-bold text-slate-600">Información del Cliente</h3>
+              <div className="space-y-3 px-1">
+                {/* Cliente */}
+                <div className="flex items-center gap-3">
+                  <div className="h-11 w-11 shrink-0 rounded-full bg-gradient-to-br from-sky-200 to-indigo-200 text-indigo-800 font-bold text-sm flex items-center justify-center">
+                    {iniciales(gestionSeleccionada.nombre)}
                   </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Producto</Label>
-                      <Input value={gestionSeleccionada.producto} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Identificación</Label>
-                      <Input value={gestionSeleccionada.identificacion} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Cuenta</Label>
-                      <Input value={gestionSeleccionada.cuenta} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Nombre</Label>
-                      <Input value={gestionSeleccionada.nombre} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Teléfono</Label>
-                      <Input value={gestionSeleccionada.telefono} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Tipo Contacto</Label>
-                      <Input value={gestionSeleccionada.tipoContacto} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Tipificación</Label>
-                      <Input value={gestionSeleccionada.tipificacion} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Monto Acuerdo</Label>
-                      <Input value={gestionSeleccionada.montoAcuerdo > 0 ? formatearMoneda(gestionSeleccionada.montoAcuerdo) : '-'} readOnly className="bg-emerald-50 border-emerald-200 text-xs h-7 flex-1 font-semibold text-emerald-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Cuotas</Label>
-                      <Input value={gestionSeleccionada.cuotas > 0 ? gestionSeleccionada.cuotas.toString() : '-'} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Fecha Gestión</Label>
-                      <Input value={formatearFecha(gestionSeleccionada.fechaGestion)} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Label className="w-36 text-xs font-medium text-slate-500 shrink-0">Agente</Label>
-                      <Input value={gestionSeleccionada.agente} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-                    </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-800 truncate" title={gestionSeleccionada.nombre}>{gestionSeleccionada.nombre || 'Sin nombre'}</p>
+                    <p className="text-xs text-slate-500">ID {gestionSeleccionada.identificacion}</p>
+                    {/* Solo los acuerdos son por cuenta; las demas gestiones son por todas las cuentas del cliente. */}
+                    {CODTIPO_POR_CUENTA.includes(gestionSeleccionada.codtipo) && gestionSeleccionada.cuenta && (
+                      <p className="text-xs text-slate-500">Cuenta {gestionSeleccionada.cuenta}</p>
+                    )}
+                  </div>
+                  <div className="flex flex-col items-end gap-1 min-w-0 max-w-[55%]">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] max-w-full text-slate-600">
+                      <Package className="w-3 h-3 shrink-0" />
+                      <span className="text-slate-400 shrink-0">Producto:</span>
+                      <span className="font-medium truncate" title={gestionSeleccionada.producto}>{gestionSeleccionada.producto}</span>
+                    </span>
+                    {gestionSeleccionada.base && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[11px] max-w-full text-sky-700">
+                        <Database className="w-3 h-3 shrink-0" />
+                        <span className="text-sky-500 shrink-0">Base:</span>
+                        <span className="font-medium truncate" title={gestionSeleccionada.base}>{gestionSeleccionada.base}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
 
+                {/* Resultado */}
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">Resultado</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${COLOR_CODTIPO[gestionSeleccionada.codtipo] ?? COLOR_CODTIPO_OTRO}`}>
+                      {gestionSeleccionada.tipoContacto}
+                    </span>
+                    <span className="text-sm font-medium text-slate-700">{gestionSeleccionada.tipificacion}</span>
+                  </div>
+                </div>
+
+                {/* Datos */}
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { icono: Phone, titulo: 'Teléfono', valor: gestionSeleccionada.telefono || '-', color: 'text-sky-600 bg-sky-50' },
+                    { icono: CalendarClock, titulo: 'Fecha de gestión', valor: `${formatearFecha(gestionSeleccionada.fechaGestion)} ${gestionSeleccionada.hora}`, color: 'text-violet-600 bg-violet-50' },
+                    { icono: UserRound, titulo: 'Agente', valor: gestionSeleccionada.agente || '-', color: 'text-amber-600 bg-amber-50' },
+                    {
+                      icono: HandCoins,
+                      titulo: 'Acuerdo',
+                      valor: gestionSeleccionada.montoAcuerdo > 0
+                        ? `${formatearMoneda(gestionSeleccionada.montoAcuerdo, gestionSeleccionada.moneda)}${gestionSeleccionada.cuotas > 0 ? ` · ${gestionSeleccionada.cuotas} cuota(s)` : ''}`
+                        : 'Sin acuerdo',
+                      color: 'text-emerald-600 bg-emerald-50',
+                    },
+                  ].map(({ icono: Icono, titulo, valor, color }) => (
+                    <div key={titulo} className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5">
+                      <div className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center ${color}`}>
+                        <Icono className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{titulo}</p>
+                        <p className="text-xs font-semibold text-slate-700 truncate" title={valor}>{valor}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
                 {/* Observación */}
-                <div className="bg-white rounded-lg p-2 border-2 border-slate-300 space-y-1">
-                  <Label className="text-xs font-medium text-slate-600 flex items-center gap-1">
-                    <FileText className="w-3.5 h-3.5 text-slate-400" />
+                <div className="rounded-xl bg-slate-50 border-l-4 border-sky-300 px-3 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1 flex items-center gap-1">
+                    <FileText className="w-3 h-3" />
                     Observación
-                  </Label>
-                  <Textarea
-                    value={gestionSeleccionada.observacion}
-                    readOnly
-                    className="min-h-[80px] text-xs border-slate-200 focus:border-sky-500 bg-slate-50"
-                  />
+                  </p>
+                  <p className="text-xs text-slate-700 whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
+                    {gestionSeleccionada.observacion || 'Sin observación'}
+                  </p>
                 </div>
 
                 {/* Botón cerrar */}

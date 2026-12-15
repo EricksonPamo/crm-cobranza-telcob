@@ -12,10 +12,11 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '../ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
-import { Plus, Pencil, Trash2, Package, Search, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { Plus, Pencil, Trash2, Package, Search, ChevronLeft, ChevronRight, Loader2, Settings } from 'lucide-react';
+import { toast, confirmar } from '@/app/lib/mensajes';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { ConfiguracionOperativaProducto } from './ConfiguracionOperativaProducto';
 
 interface FormData {
   nombre: string;
@@ -39,6 +40,7 @@ export function Producto() {
   const [fechaHasta, setFechaHasta] = useState('');
   const [criteriosAplicados, setCriteriosAplicados] = useState({ fechaDesde: '', fechaHasta: '' });
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [productoConfig, setProductoConfig] = useState<{ idproducto: string; nombre: string } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState<FormData>({ nombre: '', idempresa: '', estado: 'activo' });
   const [paginaActual, setPaginaActual] = useState(1);
@@ -106,7 +108,7 @@ export function Producto() {
   };
 
   const handleDelete = async (idproducto: string) => {
-    if (confirm('¿Está seguro de eliminar este producto?')) {
+    if (await confirmar('¿Está seguro de eliminar este producto?')) {
       try {
         const userId = requireUser();
         await db.deleteProducto(idproducto, userId);
@@ -150,11 +152,11 @@ export function Producto() {
   const empresasActivas = empresas.filter((e) => e.estado === 'activo');
 
   if (loading) {
-    return <Card className="border-2 border-sky-400 bg-gray-50 max-w-[60%] mx-auto"><CardContent className="py-12 text-center text-gray-500">Cargando productos...</CardContent></Card>;
+    return <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto"><CardContent className="py-12 text-center text-gray-500">Cargando productos...</CardContent></Card>;
   }
 
   return (
-    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[60%] mx-auto">
+    <Card className="border-2 border-sky-400 bg-gray-50 max-w-[90%] mx-auto">
       <CardHeader>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 bg-indigo-100 rounded-lg flex items-center justify-center"><Package className="w-5 h-5 text-indigo-600" /></div>
@@ -277,7 +279,7 @@ export function Producto() {
                                       </TableCell>
                                       <TableCell className="text-xs border-r border-gray-300 py-1">{b.usuarionombre || '-'}</TableCell>
                                       <TableCell className="py-1 text-center">
-                                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${b.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
+                                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${b.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-700'}`}>
                                           {b.estado === 'activo' ? 'Activo' : 'Inactivo'}
                                         </span>
                                       </TableCell>
@@ -328,11 +330,12 @@ export function Producto() {
                 <TableCell className="text-xs border-r border-gray-300 py-0.5">{new Date(p.fechacreacion).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })}</TableCell>
                 <TableCell className="text-xs border-r border-gray-300 py-0.5">{p.usuarionombre || '-'}</TableCell>
                 <TableCell className="border-r border-gray-300 py-0.5">
-                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${p.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>{p.estado === 'activo' ? 'Activo' : 'Inactivo'}</span>
+                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${p.estado === 'activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-700'}`}>{p.estado === 'activo' ? 'Activo' : 'Inactivo'}</span>
                 </TableCell>
                 <TableCell className="text-right py-0.5">
                   <div className="flex justify-end gap-2">
                     <Button variant="ghost" size="icon" onClick={() => handleEdit(p)}><Pencil className="w-4 h-4" /></Button>
+                    <Button variant="ghost" size="icon" title="Configuración operativa" onClick={() => setProductoConfig({ idproducto: p.idproducto, nombre: p.nombre })}><Settings className="w-4 h-4 text-sky-600" /></Button>
                     <Button variant="ghost" size="icon" onClick={() => handleDelete(p.idproducto)}><Trash2 className="w-4 h-4 text-red-600" /></Button>
                   </div>
                 </TableCell>
@@ -349,6 +352,12 @@ export function Producto() {
           </div>
         </div>
       </CardContent>
+
+      <ConfiguracionOperativaProducto
+        open={!!productoConfig}
+        onOpenChange={(abierto) => { if (!abierto) setProductoConfig(null); }}
+        producto={productoConfig}
+      />
     </Card>
   );
 }

@@ -1,250 +1,180 @@
-import { useState, useRef, useMemo, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Textarea } from '../ui/textarea';
-import { Calendar, Plus, DollarSign, FileText, User, CreditCard, ClipboardList, CheckCircle2, XCircle, Clock, TrendingUp, AlertTriangle } from 'lucide-react';
-import { toast } from 'sonner';
-
-interface Acuerdo {
-  id: string;
-  producto: string;
-  identificacion: string;
-  nombre: string;
-  cuenta: string;
-  tipificacion: string;
-  fechaCreacion: string;
-  moneda?: string;
-  deudaTotal?: number;
-  cuotas: number;
-  montoAcuerdo: number;
-  estado: string;
-}
-
-interface DetallePago {
-  nro: number;
-  fechaPago: string;
-  monto: number;
-}
-
-interface Cuota {
-  nroCuota: string;
-  montoCuota: number;
-  fechaCompromiso: string;
-  pago: number;
-  estado: string;
-  historialPagos: DetallePago[];
-}
-
-interface Reprogramacion {
-  nroCuota: string;
-  montoCuota: number;
-  fechaCompromiso: string;
-  pago: number;
-  estado: string;
-  numeroReprogramacion: number;
-  historialPagos: DetallePago[];
-}
+import { Calendar, Plus, DollarSign, FileText, CreditCard, ClipboardList, CheckCircle2, XCircle, Clock, TrendingUp, AlertTriangle, Paperclip, Package, Coins, Hash, Tag, CalendarClock } from 'lucide-react';
+import { toast } from '@/app/lib/mensajes';
+import {
+  getAcuerdo,
+  leerAdjunto,
+  registrarPagoCuota,
+  reprogramarCuota,
+  updateEstadoAcuerdo,
+  urlAdjunto,
+  type AcuerdoCuota,
+  type AcuerdoDetalle,
+  type DetallePago,
+  type EstadoAcuerdo,
+  type TipoDocumentoAdjunto,
+} from '../../lib/db';
+import { fechaLocal, formatearFecha, mensajeError } from '../../lib/formato';
 
 interface ModalEdicionAcuerdoProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  acuerdo: Acuerdo | null;
+  /** Acuerdo a editar; el modal lo carga del API al abrirse. */
+  idacuerdo: string | null;
+  /** Se llama tras cada operacion que cambia el acuerdo (pago, reprogramacion, estado). */
+  onActualizado?: () => void;
 }
 
-export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicionAcuerdoProps) {
+const TIPOS_DOCUMENTO: TipoDocumentoAdjunto[] = ['Correo', 'Documento', 'Chat-WhatsApp'];
+const CERRADAS = ['Reprogramada', 'Anulada'];
+
+const ICONO_ESTADO: Partial<Record<EstadoAcuerdo, JSX.Element>> = {
+  Cumplido: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />,
+  Cancelado: <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />,
+  Incumplido: <XCircle className="w-3.5 h-3.5 text-rose-400" />,
+  'No Aprobado': <XCircle className="w-3.5 h-3.5 text-rose-400" />,
+  Eliminado: <XCircle className="w-3.5 h-3.5 text-slate-400" />,
+};
+
+export function ModalEdicionAcuerdo({ open, onOpenChange, idacuerdo, onActualizado }: ModalEdicionAcuerdoProps) {
+  const [detalle, setDetalle] = useState<AcuerdoDetalle | null>(null);
+  const [cargando, setCargando] = useState(false);
+  const [procesando, setProcesando] = useState(false);
+
   const [estadoAcuerdo, setEstadoAcuerdo] = useState('');
-  const [comentarioIncumplimiento, setComentarioIncumplimiento] = useState('');
+  const [comentarioEstado, setComentarioEstado] = useState('');
+  const [archivoEstado, setArchivoEstado] = useState<File | null>(null);
+  const [tipoDocumento, setTipoDocumento] = useState<TipoDocumentoAdjunto>('Correo');
 
   // Estados para reprogramación
-  const [cuotaReprogramando, setCuotaReprogramando] = useState<string | null>(null);
+  const [cuotaReprogramando, setCuotaReprogramando] = useState<AcuerdoCuota | null>(null);
   const [reprogramacionesTmp, setReprogramacionesTmp] = useState<{ fecha: string; monto: string }[]>([{ fecha: '', monto: '' }]);
-  const [montoCuotaOriginal, setMontoCuotaOriginal] = useState<number>(0);
-  const [fechaMinReprog, setFechaMinReprog] = useState<string>('');
   const [fechaMaxReprog, setFechaMaxReprog] = useState<string>('');
   const [comentarioReprogramacion, setComentarioReprogramacion] = useState<string>('');
 
   // Estados para registro de pago
-  const [cuotaPagando, setCuotaPagando] = useState<string | null>(null);
+  const [cuotaPagando, setCuotaPagando] = useState<AcuerdoCuota | null>(null);
   const [montoPago, setMontoPago] = useState<string>('');
   const [fechaPago, setFechaPago] = useState<string>('');
-  const [montoCuotaPago, setMontoCuotaPago] = useState<number>(0);
-  const [tipoPagoCuota, setTipoPagoCuota] = useState<'cuota' | 'reprogramacion'>('cuota');
-  const [numeroReprogramacionPago, setNumeroReprogramacionPago] = useState<number>(0);
+  const [codigoOperacion, setCodigoOperacion] = useState<string>('');
+  const [comentarioPago, setComentarioPago] = useState<string>('');
 
   // Estados para detalle de pagos
-  const [cuotaDetallePago, setCuotaDetallePago] = useState<string | null>(null);
-  const [tipoDetallePago, setTipoDetallePago] = useState<'cuota' | 'reprogramacion'>('cuota');
-  const [numeroReprogramacionDetalle, setNumeroReprogramacionDetalle] = useState<number>(0);
+  const [cuotaDetallePago, setCuotaDetallePago] = useState<AcuerdoCuota | null>(null);
 
-  // Datos de cuotas y reprogramaciones
-  const [cuotas, setCuotas] = useState<Cuota[]>([]);
-  const [reprogramaciones, setReprogramaciones] = useState<Reprogramacion[]>([]);
+  // El padre suele pasar onOpenChange como funcion en linea (nueva en cada render);
+  // se guarda en una ref para que la carga no se repita en cada render del padre.
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+
+  const cargar = useCallback(async () => {
+    if (!idacuerdo) return;
+    setCargando(true);
+    try {
+      setDetalle(await getAcuerdo(idacuerdo));
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo cargar el acuerdo'));
+      onOpenChangeRef.current(false);
+    } finally {
+      setCargando(false);
+    }
+  }, [idacuerdo]);
+
+  useEffect(() => {
+    if (open && idacuerdo) cargar();
+  }, [open, idacuerdo, cargar]);
 
   // Resetear estados cuando el modal se cierra
   useEffect(() => {
     if (!open) {
+      setDetalle(null);
       setEstadoAcuerdo('');
-      setComentarioIncumplimiento('');
-      setCuotaReprogramando(null);
-      setReprogramacionesTmp([{ fecha: '', monto: '' }]);
-      setMontoCuotaOriginal(0);
-      setReprogramaciones([]);
-      setCuotaPagando(null);
-      setMontoPago('');
-      setFechaPago('');
+      setComentarioEstado('');
+      setArchivoEstado(null);
+      cancelarReprogramacion();
+      cancelarPago();
+      setCuotaDetallePago(null);
     }
   }, [open]);
 
-  // Generar cuotas dinámicamente según el tipo de tipificación
-  useEffect(() => {
-    if (!acuerdo) {
-      setCuotas([]);
-      return;
-    }
+  const acuerdo = detalle?.acuerdo ?? null;
+  const cuotasApi = detalle?.cuotas ?? [];
+  const moneda = acuerdo?.moneda || 'PEN';
 
-    const esConvenioPago = acuerdo.tipificacion === 'Convenio de Pago';
-    const numCuotasTotal = acuerdo.cuotas;
-    const montoTotal = acuerdo.montoAcuerdo;
-    const fechaBase = new Date(acuerdo.fechaCreacion);
-    
-    const cuotasGeneradas: Cuota[] = [];
+  // Cuotas originales y partes reprogramadas, como las separa la pantalla.
+  const cuotas = useMemo(() => cuotasApi.filter((c) => c.numeroreprogramacion === 0), [cuotasApi]);
+  const reprogramaciones = useMemo(() => cuotasApi.filter((c) => c.numeroreprogramacion > 0), [cuotasApi]);
+  // Secuencia de pago: cuotas vivas en orden (orden, suborden).
+  const secuencia = useMemo(() => cuotasApi.filter((c) => !CERRADAS.includes(c.estadocuota)), [cuotasApi]);
 
-    if (esConvenioPago) {
-      const cuotasIntermedias = numCuotasTotal - 2;
-      const montoPorCuota = numCuotasTotal > 0 ? montoTotal / numCuotasTotal : 0;
-      
-      // Cuota Inicial (CI)
-      cuotasGeneradas.push({
-        nroCuota: 'CI',
-        montoCuota: montoPorCuota,
-        fechaCompromiso: agregarDias(fechaBase, 0),
-        pago: 0,
-        estado: 'Pendiente',
-        historialPagos: [],
-      });
+  const formatearMoneda = (valor: number | string) =>
+    new Intl.NumberFormat('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(valor) || 0);
 
-      // Cuotas numeradas intermedias
-      for (let i = 1; i <= cuotasIntermedias; i++) {
-        cuotasGeneradas.push({
-          nroCuota: String(i),
-          montoCuota: montoPorCuota,
-          fechaCompromiso: agregarDias(fechaBase, 34 + ((i - 1) * 30)),
-          pago: 0,
-          estado: 'Pendiente',
-          historialPagos: [],
-        });
-      }
+  const obtenerFechaActual = () => fechaLocal();
 
-      // Cuota de Cierre (CB)
-      cuotasGeneradas.push({
-        nroCuota: 'CB',
-        montoCuota: montoPorCuota,
-        fechaCompromiso: agregarDias(fechaBase, 34 + (cuotasIntermedias * 30)),
-        pago: 0,
-        estado: 'Pendiente',
-        historialPagos: [],
-      });
-    } else {
-      // Promesa de Pago
-      const montoPorCuota = numCuotasTotal > 0 ? montoTotal / numCuotasTotal : 0;
-      
-      for (let i = 1; i <= numCuotasTotal; i++) {
-        cuotasGeneradas.push({
-          nroCuota: String(i),
-          montoCuota: montoPorCuota,
-          fechaCompromiso: agregarDias(fechaBase, i * 30),
-          pago: 0,
-          estado: 'Pendiente',
-          historialPagos: [],
-        });
-      }
-    }
+  const calcularTotal = () => cuotas.reduce((sum, cuota) => sum + Number(cuota.montocuota), 0);
 
-    setCuotas(cuotasGeneradas);
-  }, [acuerdo]);
-
-  // Función auxiliar para agregar días a una fecha
-  function agregarDias(fecha: Date, dias: number): string {
-    const nuevaFecha = new Date(fecha);
-    nuevaFecha.setDate(nuevaFecha.getDate() + dias);
-    const year = nuevaFecha.getFullYear();
-    const month = String(nuevaFecha.getMonth() + 1).padStart(2, '0');
-    const day = String(nuevaFecha.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  }
-
-  const formatearMoneda = (valor: number) => {
-    return new Intl.NumberFormat('es-CO', {
-      minimumFractionDigits: 0,
-    }).format(valor);
+  /** Regla secuencial: solo se opera una cuota si las anteriores estan pagadas. */
+  const anterioresPagadas = (cuota: AcuerdoCuota) => {
+    const i = secuencia.findIndex((c) => c.idcuota === cuota.idcuota);
+    return i >= 0 && secuencia.slice(0, i).every((c) => c.estadocuota === 'Pagado');
   };
 
-  const formatearFecha = (fecha: string) => {
-    const [year, month, day] = fecha.split('-');
-    return `${day}/${month}/${year}`;
-  };
+  /** Pago acumulado de una cuota original, incluidas sus reprogramaciones. */
+  const pagoDeCuota = (cuota: AcuerdoCuota) =>
+    cuotasApi
+      .filter((c) => c.orden === cuota.orden && !CERRADAS.includes(c.estadocuota))
+      .reduce((s, c) => s + Number(c.montopagado), 0);
 
-  const obtenerFechaActual = () => {
-    const hoy = new Date();
-    const year = hoy.getFullYear();
-    const month = String(hoy.getMonth() + 1).padStart(2, '0');
-    const day = String(hoy.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
+  const puedePagar = (c: AcuerdoCuota) =>
+    !!detalle?.permisos.registrar_pago && !CERRADAS.includes(c.estadocuota) && c.estadocuota !== 'Pagado' && anterioresPagadas(c);
 
-  const calcularTotal = () => {
-    return cuotas.reduce((sum, cuota) => sum + cuota.montoCuota, 0);
-  };
+  const puedeReprogramar = (c: AcuerdoCuota) =>
+    !!detalle?.permisos.reprogramar &&
+    ['Pendiente', 'Vencida'].includes(c.estadocuota) &&
+    Number(c.montopagado) === 0 &&
+    c.numeroreprogramacion < (detalle?.reglas.max_reprogramaciones ?? 2) &&
+    anterioresPagadas(c);
 
-  // Verificar si todas las cuotas están pagadas (incluyendo reprogramaciones)
-  const todasCuotasPagadas = (): boolean => {
-    if (cuotas.length === 0) return false;
-
-    return cuotas.every(cuota => {
-      // Si la cuota tiene reprogramaciones, verificar que todas estén pagadas
-      const reprogramacionesCuota = reprogramaciones.filter(r => r.nroCuota === cuota.nroCuota);
-      if (reprogramacionesCuota.length > 0) {
-        return reprogramacionesCuota.every(r => r.estado === 'Pagado');
-      }
-      // Si no tiene reprogramaciones, verificar que la cuota esté pagada
-      return cuota.estado === 'Pagado';
-    });
+  const motivoBloqueo = () => {
+    if (!detalle) return '';
+    if (!detalle.reglas.vigente) return 'El acuerdo ya no está vigente';
+    if (acuerdo?.tipo === 'pre-acuerdo') return 'Los pagos y reprogramaciones se habilitan cuando el acuerdo es aprobado';
+    return 'Debe pagar la cuota anterior primero';
   };
 
   // Manejar cambio de estado
   const handleEstadoChange = (value: string) => {
     setEstadoAcuerdo(value);
-    if (value !== 'Incumplido') {
-      setComentarioIncumplimiento('');
-    }
+    setArchivoEstado(null);
   };
+
+  const estadoElegido = detalle?.estadosSiguientes.find((e) => e.estado === estadoAcuerdo);
 
   // Funciones para reprogramación
-  const handleReprogramarCuota = (cuota: Cuota) => {
-    const reprogramacionesExistentes = reprogramaciones.filter(r => r.nroCuota === cuota.nroCuota);
-    
-    if (reprogramacionesExistentes.length >= 2) {
-      toast.error('Esta cuota ya tiene 2 reprogramaciones. No se permiten más reprogramaciones.');
-      return;
-    }
-
-    setCuotaReprogramando(cuota.nroCuota);
+  const handleReprogramarCuota = (cuota: AcuerdoCuota) => {
+    cancelarPago();
+    const siguiente = secuencia
+      .filter((c) => c.orden > cuota.orden)
+      .map((c) => c.fechacompromiso)
+      .sort()[0];
+    setCuotaReprogramando(cuota);
     setReprogramacionesTmp([{ fecha: '', monto: '' }]);
-    setMontoCuotaOriginal(cuota.montoCuota);
-
-    setFechaMinReprog(cuota.fechaCompromiso);
-    
-    const [year, month, day] = cuota.fechaCompromiso.split('-');
-    const ultimoDiaMes = new Date(parseInt(year), parseInt(month), 0).getDate();
-    setFechaMaxReprog(`${year}-${month}-${String(ultimoDiaMes).padStart(2, '0')}`);
+    setFechaMaxReprog(siguiente ?? '');
+    setComentarioReprogramacion('');
   };
 
+  const maxPartes = detalle?.reglas.max_cuotas_reprogramacion ?? 2;
+
   const agregarReprogramacion = () => {
-    if (reprogramacionesTmp.length >= 2) {
-      toast.error('Solo se permiten máximo 2 reprogramaciones por cuota');
+    if (reprogramacionesTmp.length >= maxPartes) {
+      toast.error(`Una cuota se puede reprogramar en como máximo ${maxPartes} cuota(s)`);
       return;
     }
     setReprogramacionesTmp([...reprogramacionesTmp, { fecha: '', monto: '' }]);
@@ -252,7 +182,7 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
 
   const actualizarReprogramacionTmp = (index: number, campo: 'fecha' | 'monto', valor: string) => {
     const nuevasReprogramaciones = [...reprogramacionesTmp];
-    nuevasReprogramaciones[index][campo] = valor;
+    nuevasReprogramaciones[index] = { ...nuevasReprogramaciones[index], [campo]: valor };
     setReprogramacionesTmp(nuevasReprogramaciones);
   };
 
@@ -261,233 +191,230 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
       toast.error('Debe haber al menos una reprogramación');
       return;
     }
-    const nuevasReprogramaciones = reprogramacionesTmp.filter((_, i) => i !== index);
-    setReprogramacionesTmp(nuevasReprogramaciones);
+    setReprogramacionesTmp(reprogramacionesTmp.filter((_, i) => i !== index));
   };
 
-  const confirmarReprogramacion = () => {
+  const confirmarReprogramacion = async () => {
     if (!cuotaReprogramando) return;
 
     if (!comentarioReprogramacion.trim()) {
       toast.error('El campo comentario es obligatorio para sustentar la reprogramación');
       return;
     }
-
+    if (reprogramacionesTmp.some((r) => !r.fecha || !r.monto)) {
+      toast.error('Todos los campos de fecha y monto son obligatorios');
+      return;
+    }
+    const hoy = obtenerFechaActual();
     for (let i = 0; i < reprogramacionesTmp.length; i++) {
-      if (!reprogramacionesTmp[i].fecha || !reprogramacionesTmp[i].monto) {
-        toast.error('Todos los campos de fecha y monto son obligatorios');
+      const f = reprogramacionesTmp[i].fecha;
+      if (f < hoy || (i > 0 && f < reprogramacionesTmp[i - 1].fecha)) {
+        toast.error('Las fechas reprogramadas deben ser futuras y en orden');
+        return;
+      }
+      if (fechaMaxReprog && f > fechaMaxReprog) {
+        toast.error(`Las fechas no pueden superar la siguiente cuota (${formatearFecha(fechaMaxReprog)})`);
         return;
       }
     }
-
+    const montoOriginal = Number(cuotaReprogramando.montocuota);
     const sumaMontos = reprogramacionesTmp.reduce((sum, r) => sum + parseFloat(r.monto || '0'), 0);
-    if (Math.abs(sumaMontos - montoCuotaOriginal) > 0.01) {
-      toast.error(`La suma de los montos (${formatearMoneda(sumaMontos)}) debe coincidir con el monto de la cuota original (${formatearMoneda(montoCuotaOriginal)})`);
+    if (Math.abs(sumaMontos - montoOriginal) > 0.009) {
+      toast.error(`La suma de los montos (${formatearMoneda(sumaMontos)}) debe coincidir con el monto de la cuota original (${formatearMoneda(montoOriginal)})`);
       return;
     }
 
-    const nuevasReprogramaciones = reprogramacionesTmp.map((reprog, index) => ({
-      nroCuota: cuotaReprogramando,
-      montoCuota: parseFloat(reprog.monto),
-      fechaCompromiso: reprog.fecha,
-      pago: 0,
-      estado: 'Pendiente',
-      numeroReprogramacion: index + 1,
-      historialPagos: [],
-    }));
-
-    setReprogramaciones(prev => {
-      const filtradas = prev.filter(r => r.nroCuota !== cuotaReprogramando);
-      return [...filtradas, ...nuevasReprogramaciones];
-    });
-
-    toast.success(`${nuevasReprogramaciones.length} reprogramación(es) registrada(s) correctamente`);
-    setCuotaReprogramando(null);
-    setReprogramacionesTmp([{ fecha: '', monto: '' }]);
-    setMontoCuotaOriginal(0);
-    setComentarioReprogramacion('');
+    setProcesando(true);
+    try {
+      const nuevas = await reprogramarCuota(
+        cuotaReprogramando.idcuota,
+        reprogramacionesTmp.map((r) => ({ montocuota: Number(r.monto), fechacompromiso: r.fecha })),
+        comentarioReprogramacion.trim()
+      );
+      toast.success(`${nuevas.length} reprogramación(es) registrada(s) correctamente`);
+      cancelarReprogramacion();
+      await cargar();
+      onActualizado?.();
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo reprogramar la cuota'));
+    } finally {
+      setProcesando(false);
+    }
   };
 
-  const cancelarReprogramacion = () => {
+  function cancelarReprogramacion() {
     setCuotaReprogramando(null);
     setReprogramacionesTmp([{ fecha: '', monto: '' }]);
-    setMontoCuotaOriginal(0);
+    setFechaMaxReprog('');
     setComentarioReprogramacion('');
-  };
+  }
 
   // Funciones para registro de pago
-  const handleRegistrarPagoCuota = (cuota: Cuota) => {
-    setCuotaPagando(cuota.nroCuota);
-    setMontoCuotaPago(cuota.montoCuota);
+  const handleRegistrarPago = (cuota: AcuerdoCuota) => {
+    cancelarReprogramacion();
+    setCuotaPagando(cuota);
     setMontoPago('');
-    setFechaPago('');
-    setTipoPagoCuota('cuota');
+    setFechaPago(obtenerFechaActual());
+    setCodigoOperacion('');
+    setComentarioPago('');
   };
 
-  const handleRegistrarPagoReprogramacion = (reprog: Reprogramacion) => {
-    setCuotaPagando(reprog.nroCuota);
-    setMontoCuotaPago(reprog.montoCuota);
-    setMontoPago('');
-    setFechaPago('');
-    setTipoPagoCuota('reprogramacion');
-    setNumeroReprogramacionPago(reprog.numeroReprogramacion);
-  };
-
-  const confirmarPago = () => {
+  const confirmarPago = async () => {
     if (!cuotaPagando || !montoPago || !fechaPago) {
-      toast.error('Todos los campos son obligatorios');
+      toast.error('El monto y la fecha de pago son obligatorios');
       return;
     }
-
+    if (!comentarioPago.trim()) {
+      toast.error('El comentario es obligatorio para registrar el pago');
+      return;
+    }
     const montoNumerico = parseFloat(montoPago);
-    if (montoNumerico > montoCuotaPago) {
-      toast.error(`El monto del pago (${formatearMoneda(montoNumerico)}) no puede ser superior al monto de la cuota (${formatearMoneda(montoCuotaPago)})`);
+    const saldo = Number(cuotaPagando.saldo);
+    if (!(montoNumerico > 0)) {
+      toast.error('El monto del pago debe ser mayor a cero');
+      return;
+    }
+    if (montoNumerico - saldo > 0.009) {
+      toast.error(`El monto del pago (${formatearMoneda(montoNumerico)}) no puede ser superior al saldo de la cuota (${formatearMoneda(saldo)})`);
+      return;
+    }
+    if (fechaPago > obtenerFechaActual()) {
+      toast.error('La fecha de pago no puede ser futura');
       return;
     }
 
-    const detallePago: DetallePago = {
-      nro: tipoPagoCuota === 'cuota' ? parseInt(cuotaPagando) : numeroReprogramacionPago,
-      fechaPago: fechaPago,
-      monto: montoNumerico,
-    };
-
-    if (tipoPagoCuota === 'cuota') {
-      // Registrar pago en cuota
-      setCuotas(prev => prev.map(c => {
-        if (c.nroCuota === cuotaPagando) {
-          const nuevoPago = c.pago + montoNumerico;
-          let nuevoEstado = 'Pendiente';
-          
-          if (nuevoPago >= c.montoCuota) {
-            nuevoEstado = 'Pagado';
-          } else if (nuevoPago > 0) {
-            nuevoEstado = 'Parcial';
-          }
-
-          return { ...c, pago: nuevoPago, estado: nuevoEstado, historialPagos: [...c.historialPagos, detallePago] };
-        }
-        return c;
-      }));
-      toast.success('Pago registrado en cuota exitosamente');
-    } else {
-      // Registrar pago en reprogramación
-      setReprogramaciones(prev => prev.map(r => {
-        if (r.nroCuota === cuotaPagando && r.numeroReprogramacion === numeroReprogramacionPago) {
-          const nuevoPago = r.pago + montoNumerico;
-          let nuevoEstado = 'Pendiente';
-          
-          if (nuevoPago >= r.montoCuota) {
-            nuevoEstado = 'Pagado';
-          } else if (nuevoPago > 0) {
-            nuevoEstado = 'Parcial';
-          }
-
-          return { ...r, pago: nuevoPago, estado: nuevoEstado, historialPagos: [...r.historialPagos, detallePago] };
-        }
-        return r;
-      }));
-
-      // Actualizar estado de la cuota si todas las reprogramaciones están pagadas
-      const reprogramacionesCuota = reprogramaciones.filter(r => r.nroCuota === cuotaPagando);
-      const todasPagadas = reprogramacionesCuota.every(r => {
-        if (r.numeroReprogramacion === numeroReprogramacionPago) {
-          return (r.pago + montoNumerico) >= r.montoCuota;
-        }
-        return r.estado === 'Pagado';
+    setProcesando(true);
+    try {
+      const pago = await registrarPagoCuota(cuotaPagando.idcuota, {
+        monto: montoNumerico,
+        fechapago: fechaPago,
+        comentario: comentarioPago.trim(),
+        codigooperacion: codigoOperacion.trim() || undefined,
       });
-
-      if (todasPagadas && reprogramacionesCuota.length > 0) {
-        setCuotas(prev => prev.map(c => {
-          if (c.nroCuota === cuotaPagando) {
-            return { ...c, estado: 'Pagado' };
-          }
-          return c;
-        }));
-      } else {
-        // Si hay pago parcial, actualizar estado a 'Parcial'
-        const cuotaActual = cuotas.find(c => c.nroCuota === cuotaPagando);
-        if (cuotaActual) {
-          const totalPagosReprogramaciones = reprogramacionesCuota.reduce((sum, r) => {
-            if (r.numeroReprogramacion === numeroReprogramacionPago) {
-              return sum + r.pago + montoNumerico;
-            }
-            return sum + r.pago;
-          }, 0);
-
-          const totalPagos = cuotaActual.pago + totalPagosReprogramaciones;
-
-          if (totalPagos > 0 && totalPagos < cuotaActual.montoCuota) {
-            setCuotas(prev => prev.map(c => {
-              if (c.nroCuota === cuotaPagando) {
-                return { ...c, estado: 'Parcial' };
-              }
-              return c;
-            }));
-          }
-        }
-      }
-
-      toast.success('Pago registrado en reprogramación exitosamente');
+      toast.success(pago.todas_pagadas
+        ? 'Pago registrado. Todas las cuotas están pagadas: ya puede marcar el acuerdo como Cumplido'
+        : 'Pago registrado correctamente');
+      cancelarPago();
+      await cargar();
+      onActualizado?.();
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo registrar el pago'));
+    } finally {
+      setProcesando(false);
     }
+  };
 
+  function cancelarPago() {
     setCuotaPagando(null);
     setMontoPago('');
     setFechaPago('');
-  };
+    setCodigoOperacion('');
+    setComentarioPago('');
+  }
 
-  const cancelarPago = () => {
-    setCuotaPagando(null);
-    setMontoPago('');
-    setFechaPago('');
-  };
+  const historialPagos: DetallePago[] = cuotaDetallePago?.pagos ?? [];
 
-  // Funciones para detalle de pagos
-  const handleVerDetallePagosCuota = (cuota: Cuota) => {
-    setCuotaDetallePago(cuota.nroCuota);
-    setTipoDetallePago('cuota');
-  };
-
-  const handleVerDetallePagosReprogramacion = (reprog: Reprogramacion) => {
-    setCuotaDetallePago(reprog.nroCuota);
-    setTipoDetallePago('reprogramacion');
-    setNumeroReprogramacionDetalle(reprog.numeroReprogramacion);
-  };
-
-  const cerrarDetallePagos = () => {
-    setCuotaDetallePago(null);
-  };
-
-  const obtenerHistorialPagos = (): DetallePago[] => {
-    if (!cuotaDetallePago) return [];
-    
-    if (tipoDetallePago === 'cuota') {
-      const cuota = cuotas.find(c => c.nroCuota === cuotaDetallePago);
-      return cuota?.historialPagos || [];
-    } else {
-      const reprog = reprogramaciones.find(r => 
-        r.nroCuota === cuotaDetallePago && 
-        r.numeroReprogramacion === numeroReprogramacionDetalle
+  const handleGuardar = async () => {
+    if (!acuerdo || !estadoAcuerdo) return;
+    if (!comentarioEstado.trim()) {
+      toast.error('El comentario es obligatorio para cambiar el estado del acuerdo');
+      return;
+    }
+    if (estadoElegido?.requiere_adjunto && !archivoEstado) {
+      toast.error(`Pasar a "${estadoAcuerdo}" exige adjuntar el sustento (correo o documento)`);
+      return;
+    }
+    setProcesando(true);
+    try {
+      const adjuntos = archivoEstado ? [await leerAdjunto(archivoEstado, tipoDocumento)] : undefined;
+      const actualizado = await updateEstadoAcuerdo(acuerdo.idacuerdo, estadoAcuerdo as EstadoAcuerdo, comentarioEstado.trim(), adjuntos);
+      toast.success(
+        actualizado.tipo === 'acuerdo' && acuerdo.tipo === 'pre-acuerdo'
+          ? `Pre-acuerdo aprobado: ahora es un acuerdo en estado ${actualizado.estadoacuerdo}`
+          : `Acuerdo actualizado a ${actualizado.estadoacuerdo}`
       );
-      return reprog?.historialPagos || [];
+      onActualizado?.();
+      onOpenChange(false);
+    } catch (e) {
+      toast.error(mensajeError(e, 'No se pudo cambiar el estado'));
+    } finally {
+      setProcesando(false);
     }
   };
 
-  const handleGuardar = () => {
-    toast.success('Acuerdo guardado exitosamente');
-    onOpenChange(false);
+  if (!idacuerdo) return null;
+
+  const renderAcciones = (cuota: AcuerdoCuota) => {
+    if (cuota.estadocuota === 'Pagado' || (cuota.pagos.length > 0 && !puedePagar(cuota))) {
+      return (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setCuotaDetallePago(cuota)}
+          className="h-6 px-1.5 text-sky-500 hover:text-sky-600 hover:bg-sky-50"
+          title="Ver detalle de pagos"
+        >
+          <FileText className="w-3.5 h-3.5" />
+        </Button>
+      );
+    }
+    if (!puedePagar(cuota) && !puedeReprogramar(cuota)) {
+      return (
+        <span
+          title={motivoBloqueo()}
+          className="inline-flex items-center justify-center h-6 px-2 text-slate-300 cursor-not-allowed"
+        >
+          🔒
+        </span>
+      );
+    }
+    return (
+      <>
+        {puedeReprogramar(cuota) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => handleReprogramarCuota(cuota)}
+            className="h-6 px-1.5 text-violet-400 hover:text-violet-500 hover:bg-violet-50"
+            title="Reprogramar cuota"
+          >
+            <Calendar className="w-3.5 h-3.5" />
+          </Button>
+        )}
+        {puedePagar(cuota) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => handleRegistrarPago(cuota)}
+            className="h-6 px-1.5 text-emerald-400 hover:text-emerald-500 hover:bg-emerald-50"
+            title="Registrar pago"
+          >
+            <DollarSign className="w-3.5 h-3.5" />
+          </Button>
+        )}
+        {cuota.pagos.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setCuotaDetallePago(cuota)}
+            className="h-6 px-1.5 text-sky-500 hover:text-sky-600 hover:bg-sky-50"
+            title="Ver detalle de pagos"
+          >
+            <FileText className="w-3.5 h-3.5" />
+          </Button>
+        )}
+      </>
+    );
   };
 
-  if (!acuerdo) return null;
-
-  const contarReprogramaciones = (nroCuota: string) => {
-    return reprogramaciones.filter(r => r.nroCuota === nroCuota).length;
-  };
-
-  // Calcular el total de pagos de las reprogramaciones de una cuota
-  const obtenerPagoReprogramaciones = (nroCuota: string) => {
-    const reprogsCuota = reprogramaciones.filter(r => r.nroCuota === nroCuota);
-    return reprogsCuota.reduce((sum, r) => sum + r.pago, 0);
-  };
+  const claseEstadoCuota = (estado: string) =>
+    estado === 'Pagado'
+      ? 'bg-emerald-100 text-emerald-600 border border-emerald-200'
+      : estado === 'Parcial'
+        ? 'bg-amber-100 text-amber-600 border border-amber-200'
+        : estado === 'Reprogramada'
+          ? 'bg-slate-100 text-slate-500 border border-slate-200'
+          : 'bg-rose-100 text-rose-500 border border-rose-200';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -498,71 +425,79 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
         <DialogHeader className="bg-gradient-to-r from-sky-100 to-indigo-100 -mx-6 -mt-6 px-4 py-2 rounded-t-lg mb-2 border-b border-sky-200">
           <DialogTitle className="text-lg font-bold text-slate-700 flex items-center gap-2">
             <ClipboardList className="w-5 h-5 text-sky-600" />
-            Editar Acuerdo
+            {acuerdo?.tipo === 'pre-acuerdo' ? 'Editar Pre-Acuerdo' : 'Editar Acuerdo'}
           </DialogTitle>
         </DialogHeader>
 
+        {cargando || !acuerdo || !detalle ? (
+          <div className="py-10 text-center text-slate-500 text-xs">Cargando acuerdo...</div>
+        ) : (
         <div className="space-y-2 px-1">
-          {/* Información básica del cliente */}
-          <div className="bg-sky-50 rounded-lg p-2 border-2 border-sky-300">
-            <div className="flex items-center gap-2 mb-1">
-              <User className="w-4 h-4 text-sky-500" />
-              <h3 className="text-sm font-bold text-slate-600">Información del Cliente</h3>
+          {/* Cliente */}
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="h-11 w-11 shrink-0 rounded-full bg-gradient-to-br from-sky-200 to-indigo-200 text-indigo-800 font-bold text-sm flex items-center justify-center">
+              {(acuerdo.nombrecompleto ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?'}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5">
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Identificación</Label>
-                <Input value={acuerdo.identificacion} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-slate-800 truncate" title={acuerdo.nombrecompleto ?? ''}>{acuerdo.nombrecompleto || 'Sin nombre'}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-slate-500">ID {acuerdo.identificacion}</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600">
+                  <Package className="w-3 h-3" />
+                  <span className="text-slate-400">Producto:</span>
+                  <span className="font-medium">{acuerdo.producto}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600">
+                  <Coins className="w-3 h-3" />
+                  <span className="text-slate-400">Moneda:</span>
+                  <span className="font-medium">{moneda}</span>
+                </span>
               </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Nombre</Label>
-                <Input value={acuerdo.nombre} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Producto</Label>
-                <Input value={acuerdo.producto} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Moneda</Label>
-                <Input value={acuerdo.moneda || 'COP'} readOnly className="bg-white border-slate-200 text-xs h-7 w-24 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Deuda Total</Label>
-                <div className="flex-1 relative">
-                  <span className="absolute left-2 top-1/2 -translate-y-1/2 text-emerald-500 font-medium text-xs">$</span>
-                  <Input value={formatearMoneda(acuerdo.deudaTotal || 12500)} readOnly className="bg-emerald-50 border-emerald-200 text-xs h-7 pl-5 font-semibold text-emerald-600" />
-                </div>
-              </div>
+            </div>
+            <div className="shrink-0 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-right">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-600/80">Deuda total</p>
+              <p className="text-base font-bold text-emerald-700">{formatearMoneda(acuerdo.deudatotal ?? 0)}</p>
             </div>
           </div>
 
-          {/* Acuerdo Vigente */}
-          <div className="bg-violet-50 rounded-lg p-2 border-2 border-violet-300">
-            <div className="flex items-center gap-2 mb-1">
-              <CreditCard className="w-4 h-4 text-violet-400" />
-              <h3 className="text-sm font-bold text-slate-600">Acuerdo Vigente</h3>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5">
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Cuenta</Label>
-                <Input value={acuerdo.cuenta} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Estado</Label>
-                <div className="flex-1">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-600 border border-emerald-200">
-                    {acuerdo.estado}
+          {/* Acuerdo vigente */}
+          <div className="bg-violet-50/60 rounded-xl p-3 border border-violet-200">
+            <div className="flex items-center gap-2 mb-2">
+              <CreditCard className="w-4 h-4 text-violet-500" />
+              <h3 className="text-sm font-bold text-slate-700">{detalle.reglas.vigente ? 'Acuerdo Vigente' : 'Acuerdo'}</h3>
+              <div className="ml-auto flex items-center gap-1">
+                {acuerdo.tipo === 'pre-acuerdo' && (
+                  <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                    Pre-acuerdo
                   </span>
+                )}
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-xs text-emerald-700">
+                  <span className="text-emerald-600">Estado:</span>
+                  <span className="font-semibold">{acuerdo.estadoacuerdo}</span>
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {[
+                { icono: Hash, titulo: 'Cuenta', valor: acuerdo.cuenta || '-', color: 'text-sky-600 bg-sky-50' },
+                { icono: Tag, titulo: 'Tipificación', valor: acuerdo.tipificacion || '-', color: 'text-indigo-600 bg-indigo-50' },
+                {
+                  icono: CalendarClock,
+                  titulo: 'Fecha de creación',
+                  valor: `${formatearFecha(fechaLocal(new Date(acuerdo.fechacreacion)))} ${new Date(acuerdo.fechacreacion).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}`,
+                  color: 'text-amber-600 bg-amber-50',
+                },
+              ].map(({ icono: Icono, titulo, valor, color }) => (
+                <div key={titulo} className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5">
+                  <div className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center ${color}`}>
+                    <Icono className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{titulo}</p>
+                    <p className="text-xs font-semibold text-slate-700 truncate" title={valor}>{valor}</p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Tipificación</Label>
-                <Input value={acuerdo.tipificacion} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Fecha Creación</Label>
-                <Input value={formatearFecha(acuerdo.fechaCreacion)} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
+              ))}
             </div>
 
             {/* Tabla de cuotas */}
@@ -582,44 +517,28 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                   </thead>
                   <tbody>
                     {cuotas.map((cuota, index) => {
-                      const numReprogramaciones = contarReprogramaciones(cuota.nroCuota);
-                      const tieneReprogramaciones = numReprogramaciones > 0;
-                      const pagoReprogramaciones = obtenerPagoReprogramaciones(cuota.nroCuota);
-                      const pagoTotal = cuota.pago + pagoReprogramaciones;
-                      const saldo = pagoTotal > 0 ? cuota.montoCuota - pagoTotal : 0;
-                      const estaPagada = cuota.estado === 'Pagado';
-
-                      // REGLA SECUENCIAL: solo se puede pagar/reprogramar si todas las cuotas anteriores están pagadas
-                      const todasAnterioresPagadas = cuotas
-                        .slice(0, index)
-                        .every(c => c.estado === 'Pagado');
-                      const puedeReprogramar = cuota.estado === 'Pendiente' && numReprogramaciones < 2 && !tieneReprogramaciones && todasAnterioresPagadas;
-                      const puedeRegistrarPago = cuota.estado === 'Pendiente' && todasAnterioresPagadas;
-
-                      // Colores de estado (badge)
-                      const estadoClases = cuota.estado === 'Pagado'
-                        ? 'bg-emerald-100 text-emerald-600 border border-emerald-200'
-                        : cuota.estado === 'Parcial'
-                          ? 'bg-amber-100 text-amber-600 border border-amber-200'
-                          : 'bg-rose-100 text-rose-500 border border-rose-200';
+                      const tieneReprogramaciones = cuota.estadocuota === 'Reprogramada';
+                      const pagoTotal = pagoDeCuota(cuota);
+                      const saldo = Number(cuota.montocuota) - pagoTotal;
+                      const estado = tieneReprogramaciones && saldo <= 0.009 ? 'Pagado' : cuota.estadocuota;
 
                       return (
-                        <tr key={index} className={index % 2 === 0 ? 'bg-white hover:bg-violet-50' : 'bg-violet-50/50 hover:bg-violet-50'}>
+                        <tr key={cuota.idcuota} className={index % 2 === 0 ? 'bg-white hover:bg-violet-50' : 'bg-violet-50/50 hover:bg-violet-50'}>
                           <td className="border-t border-violet-100 px-2 py-1 text-center">
                             <span className="inline-flex items-center justify-center w-8 h-5 rounded-md bg-sky-100 text-sky-600 text-xs font-semibold">
-                              {cuota.nroCuota}
+                              {cuota.nrocuota}
                             </span>
                           </td>
-                          <td className="border-t border-violet-100 px-2 py-1 text-right font-medium text-slate-600">{formatearMoneda(cuota.montoCuota)}</td>
-                          <td className="border-t border-violet-100 px-2 py-1 text-center text-slate-500">{formatearFecha(cuota.fechaCompromiso)}</td>
+                          <td className="border-t border-violet-100 px-2 py-1 text-right font-medium text-slate-600">{formatearMoneda(cuota.montocuota)}</td>
+                          <td className="border-t border-violet-100 px-2 py-1 text-center text-slate-500">{formatearFecha(cuota.fechacompromiso)}</td>
                           <td className="border-t border-violet-100 px-2 py-1 text-right font-medium text-emerald-500">{formatearMoneda(pagoTotal)}</td>
-                          <td className="border-t border-violet-100 px-2 py-1 text-right font-medium text-orange-400">{formatearMoneda(saldo)}</td>
+                          <td className="border-t border-violet-100 px-2 py-1 text-right font-medium text-orange-400">{formatearMoneda(Math.max(saldo, 0))}</td>
                           <td className="border-t border-violet-100 px-2 py-1 text-center">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${estadoClases}`}>
-                              {cuota.estado === 'Pagado' && <CheckCircle2 className="w-3 h-3 mr-1" />}
-                              {cuota.estado === 'Parcial' && <Clock className="w-3 h-3 mr-1" />}
-                              {cuota.estado === 'Pendiente' && <AlertTriangle className="w-3 h-3 mr-1" />}
-                              {cuota.estado}
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${claseEstadoCuota(estado)}`}>
+                              {estado === 'Pagado' && <CheckCircle2 className="w-3 h-3 mr-1" />}
+                              {estado === 'Parcial' && <Clock className="w-3 h-3 mr-1" />}
+                              {(estado === 'Pendiente' || estado === 'Vencida') && <AlertTriangle className="w-3 h-3 mr-1" />}
+                              {estado}
                             </span>
                           </td>
                           <td className="border-t border-violet-100 px-2 py-1 text-center">
@@ -629,54 +548,7 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                                 Reprogramado
                               </span>
                             ) : (
-                              <div className="flex items-center justify-center gap-1">
-                                {estaPagada ? (
-                                  // Cuota pagada: ver detalle
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => handleVerDetallePagosCuota(cuota)}
-                                    className="h-6 px-1.5 text-sky-500 hover:text-sky-600 hover:bg-sky-50"
-                                    title="Ver detalle de pagos"
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                  </Button>
-                                ) : todasAnterioresPagadas ? (
-                                  // Puede actuar: reprogramar y/o pagar
-                                  <>
-                                    {puedeReprogramar && (
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => handleReprogramarCuota(cuota)}
-                                        className="h-6 px-1.5 text-violet-400 hover:text-violet-500 hover:bg-violet-50"
-                                        title="Reprogramar cuota"
-                                      >
-                                        <Calendar className="w-3.5 h-3.5" />
-                                      </Button>
-                                    )}
-                                    {puedeRegistrarPago && (
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => handleRegistrarPagoCuota(cuota)}
-                                        className="h-6 px-1.5 text-emerald-400 hover:text-emerald-500 hover:bg-emerald-50"
-                                        title="Registrar pago"
-                                      >
-                                        <DollarSign className="w-3.5 h-3.5" />
-                                      </Button>
-                                    )}
-                                  </>
-                                ) : (
-                                  // Bloqueada: hay cuotas anteriores sin pagar
-                                  <span
-                                    title="Debe pagar la cuota anterior primero"
-                                    className="inline-flex items-center justify-center h-6 px-2 text-slate-300 cursor-not-allowed"
-                                  >
-                                    🔒
-                                  </span>
-                                )}
-                              </div>
+                              <div className="flex items-center justify-center gap-1">{renderAcciones(cuota)}</div>
                             )}
                           </td>
                         </tr>
@@ -699,10 +571,13 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold text-slate-600 flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5 text-violet-400" />
-                  Reprogramar Cuota {cuotaReprogramando} - Monto Original:
-                  <span className="text-violet-500">{formatearMoneda(montoCuotaOriginal)}</span>
+                  Reprogramar Cuota {cuotaReprogramando.nrocuota} - Monto Original:
+                  <span className="text-violet-500">{formatearMoneda(cuotaReprogramando.montocuota)}</span>
+                  {fechaMaxReprog && (
+                    <span className="font-normal text-slate-500">(hasta {formatearFecha(fechaMaxReprog)})</span>
+                  )}
                 </h4>
-                {reprogramacionesTmp.length < 2 && (
+                {reprogramacionesTmp.length < maxPartes && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -724,8 +599,8 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                     value={reprog.fecha}
                     onChange={(e) => actualizarReprogramacionTmp(index, 'fecha', e.target.value)}
                     className="w-32 h-7 text-xs border-slate-200 focus:border-violet-300"
-                    min={fechaMinReprog}
-                    max={fechaMaxReprog}
+                    min={obtenerFechaActual()}
+                    max={fechaMaxReprog || undefined}
                   />
                   <Label className="text-xs font-medium shrink-0 text-slate-500">Monto</Label>
                   <Input
@@ -764,7 +639,7 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                   Total: {formatearMoneda(reprogramacionesTmp.reduce((sum, r) => sum + parseFloat(r.monto || '0'), 0))}
                 </span>
                 <div className="flex-1"></div>
-                <Button size="sm" onClick={confirmarReprogramacion} className="h-7 px-4 bg-violet-100 hover:bg-violet-200 text-violet-600">
+                <Button size="sm" onClick={confirmarReprogramacion} disabled={procesando} className="h-7 px-4 bg-violet-100 hover:bg-violet-200 text-violet-600">
                   Confirmar
                 </Button>
                 <Button size="sm" variant="outline" onClick={cancelarReprogramacion} className="h-7 px-4 border-slate-200 text-slate-500">
@@ -779,8 +654,8 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
             <div className="p-2 bg-violet-50 border-2 border-violet-300 rounded-lg space-y-2">
               <h4 className="text-xs font-bold text-slate-600 flex items-center gap-1">
                 <DollarSign className="w-3.5 h-3.5 text-violet-400" />
-                Registrar Pago - Cuota {cuotaPagando} {tipoPagoCuota === 'reprogramacion' && `(Reprog. ${numeroReprogramacionPago})`} - Monto:
-                <span className="text-violet-500">{formatearMoneda(montoCuotaPago)}</span>
+                Registrar Pago - Cuota {cuotaPagando.nrocuota} {cuotaPagando.numeroreprogramacion > 0 && `(Reprog. ${cuotaPagando.numeroreprogramacion})`} - Saldo:
+                <span className="text-violet-500">{formatearMoneda(cuotaPagando.saldo)}</span>
               </h4>
 
               <div className="flex items-center gap-2 p-2 bg-white rounded-lg border-2 border-violet-200">
@@ -793,7 +668,7 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                     onChange={(e) => setMontoPago(e.target.value)}
                     className="w-28 h-7 text-xs pl-4 border-slate-200 focus:border-violet-300"
                     placeholder="0"
-                    max={montoCuotaPago}
+                    max={Number(cuotaPagando.saldo)}
                   />
                 </div>
                 <Label className="text-xs font-medium shrink-0 text-slate-500">Fecha Pago</Label>
@@ -804,11 +679,29 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                   className="w-32 h-7 text-xs border-slate-200 focus:border-violet-300"
                   max={obtenerFechaActual()}
                 />
+                <Label className="text-xs font-medium shrink-0 text-slate-500">Cód. Operación</Label>
+                <Input
+                  value={codigoOperacion}
+                  onChange={(e) => setCodigoOperacion(e.target.value)}
+                  className="w-32 h-7 text-xs border-slate-200 focus:border-violet-300"
+                  placeholder="Opcional"
+                  maxLength={100}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs font-medium text-slate-600">Comentario (Obligatorio)</Label>
+                <Textarea
+                  value={comentarioPago}
+                  onChange={(e) => setComentarioPago(e.target.value)}
+                  placeholder="Ingrese un comentario del pago..."
+                  className="min-h-[40px] text-xs bg-white border-slate-200 focus:border-violet-300"
+                />
               </div>
 
               <div className="flex items-center gap-2 pt-2 border-t border-violet-200">
                 <div className="flex-1"></div>
-                <Button size="sm" onClick={confirmarPago} className="h-7 px-4 bg-violet-100 hover:bg-violet-200 text-violet-600">
+                <Button size="sm" onClick={confirmarPago} disabled={procesando} className="h-7 px-4 bg-violet-100 hover:bg-violet-200 text-violet-600">
                   Confirmar Pago
                 </Button>
                 <Button size="sm" variant="outline" onClick={cancelarPago} className="h-7 px-4 border-slate-200 text-slate-500">
@@ -824,12 +717,12 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold text-slate-600 flex items-center gap-1">
                   <FileText className="w-3.5 h-3.5 text-sky-400" />
-                  Detalle de Pagos - Cuota {cuotaDetallePago} {tipoDetallePago === 'reprogramacion' && `(Reprog. ${numeroReprogramacionDetalle})`}
+                  Detalle de Pagos - Cuota {cuotaDetallePago.nrocuota} {cuotaDetallePago.numeroreprogramacion > 0 && `(Reprog. ${cuotaDetallePago.numeroreprogramacion})`}
                 </h4>
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={cerrarDetallePagos}
+                  onClick={() => setCuotaDetallePago(null)}
                   className="h-6 px-1.5 text-rose-400 hover:text-rose-500 hover:bg-rose-50"
                 >
                   ✕
@@ -843,21 +736,25 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                       <th className="border-b border-sky-100 px-2 py-1 font-medium text-center text-slate-600">Nro</th>
                       <th className="border-b border-sky-100 px-2 py-1 font-medium text-center text-slate-600">Fecha Pago</th>
                       <th className="border-b border-sky-100 px-2 py-1 font-medium text-right text-slate-600">Monto</th>
+                      <th className="border-b border-sky-100 px-2 py-1 font-medium text-center text-slate-600">Cód. Operación</th>
+                      <th className="border-b border-sky-100 px-2 py-1 font-medium text-center text-slate-600">Registrado por</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {obtenerHistorialPagos().length === 0 ? (
+                    {historialPagos.length === 0 ? (
                       <tr>
-                        <td colSpan={3} className="border-b border-sky-50 px-2 py-3 text-center text-slate-400 bg-sky-50/50">
+                        <td colSpan={5} className="border-b border-sky-50 px-2 py-3 text-center text-slate-400 bg-sky-50/50">
                           No hay pagos registrados
                         </td>
                       </tr>
                     ) : (
-                      obtenerHistorialPagos().map((pago, index) => (
-                        <tr key={index} className={index % 2 === 0 ? 'bg-white hover:bg-sky-50' : 'bg-sky-50/50 hover:bg-sky-50'}>
-                          <td className="border-b border-sky-50 px-2 py-1 text-center font-medium text-sky-500">{index + 1}</td>
-                          <td className="border-b border-sky-50 px-2 py-1 text-center text-slate-500">{formatearFecha(pago.fechaPago)}</td>
+                      historialPagos.map((pago, index) => (
+                        <tr key={index} title={pago.comentario ?? ''} className={index % 2 === 0 ? 'bg-white hover:bg-sky-50' : 'bg-sky-50/50 hover:bg-sky-50'}>
+                          <td className="border-b border-sky-50 px-2 py-1 text-center font-medium text-sky-500">{pago.nro}</td>
+                          <td className="border-b border-sky-50 px-2 py-1 text-center text-slate-500">{formatearFecha(pago.fechapago)}</td>
                           <td className="border-b border-sky-50 px-2 py-1 text-right font-medium text-emerald-500">{formatearMoneda(pago.monto)}</td>
+                          <td className="border-b border-sky-50 px-2 py-1 text-center text-slate-500">{pago.codigooperacion || '-'}</td>
+                          <td className="border-b border-sky-50 px-2 py-1 text-center text-slate-500">{pago.usuario ?? '-'}</td>
                         </tr>
                       ))
                     )}
@@ -895,36 +792,30 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                     </tr>
                   ) : (
                     reprogramaciones.map((reprog, index) => (
-                      <tr key={index} className={index % 2 === 0 ? 'bg-white hover:bg-slate-100' : 'bg-slate-100/50 hover:bg-slate-100'}>
+                      <tr key={reprog.idcuota} className={index % 2 === 0 ? 'bg-white hover:bg-slate-100' : 'bg-slate-100/50 hover:bg-slate-100'}>
                         <td className="border-t border-slate-200 px-2 py-1 text-center">
                           <span className="inline-flex items-center justify-center w-8 h-5 rounded-md bg-sky-100 text-sky-600 text-xs font-medium">
-                            {reprog.nroCuota}
+                            {reprog.nrocuota}
                           </span>
                         </td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-center font-medium text-slate-600">{reprog.numeroReprogramacion}</td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-right font-medium text-slate-600">{formatearMoneda(reprog.montoCuota)}</td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-center text-slate-500">{formatearFecha(reprog.fechaCompromiso)}</td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-right font-medium text-emerald-500">{formatearMoneda(reprog.pago)}</td>
+                        <td className="border-t border-slate-200 px-2 py-1 text-center font-medium text-slate-600">{reprog.numeroreprogramacion}</td>
+                        <td className="border-t border-slate-200 px-2 py-1 text-right font-medium text-slate-600">{formatearMoneda(reprog.montocuota)}</td>
+                        <td className="border-t border-slate-200 px-2 py-1 text-center text-slate-500">{formatearFecha(reprog.fechacompromiso)}</td>
+                        <td className="border-t border-slate-200 px-2 py-1 text-right font-medium text-emerald-500">{formatearMoneda(reprog.montopagado)}</td>
                         <td className="border-t border-slate-200 px-2 py-1 text-center">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-                            reprog.estado === 'Pagado'
-                              ? 'bg-emerald-100 text-emerald-500 border border-emerald-200'
-                              : reprog.estado === 'Parcial'
-                                ? 'bg-amber-100 text-amber-600 border border-amber-200'
-                                : 'bg-rose-100 text-rose-500 border border-rose-200'
-                          }`}>
-                            {reprog.estado}
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${claseEstadoCuota(reprog.estadocuota)}`}>
+                            {reprog.estadocuota}
                           </span>
                         </td>
                         <td className="border-t border-slate-200 px-2 py-1 text-center">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRegistrarPagoReprogramacion(reprog)}
-                            className="h-6 px-1.5 text-emerald-500 hover:text-emerald-600 hover:bg-emerald-50"
-                          >
-                            <DollarSign className="w-3.5 h-3.5" />
-                          </Button>
+                          {reprog.estadocuota === 'Reprogramada' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-600 border border-amber-200">
+                              <Calendar className="w-3 h-3 mr-1" />
+                              Reprogramado
+                            </span>
+                          ) : (
+                            <div className="flex items-center justify-center gap-1">{renderAcciones(reprog)}</div>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -934,7 +825,32 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
             </div>
           </div>
 
+          {/* Adjuntos del acuerdo */}
+          {detalle.adjuntos.length > 0 && (
+            <div className="bg-white rounded-lg p-2 border-2 border-slate-300">
+              <div className="flex items-center gap-1 mb-1">
+                <Paperclip className="w-3.5 h-3.5 text-slate-600" />
+                <h3 className="text-xs font-bold text-slate-700">Sustentos</h3>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {detalle.adjuntos.map((a) => (
+                  <a
+                    key={a.idadjunto}
+                    href={urlAdjunto(a.idadjunto)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-sky-50 text-sky-600 border border-sky-200 hover:bg-sky-100"
+                  >
+                    <FileText className="w-3 h-3" />
+                    {a.tipodocumento}: {a.nombrearchivo}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Estado */}
+          {detalle.permisos.cambiar_estado && detalle.estadosSiguientes.length > 0 && (
           <div className="bg-slate-50 rounded-lg p-2 border-2 border-slate-300">
             <div className="flex items-center gap-2">
               <Label className="text-xs font-medium shrink-0 text-slate-600">Estado del Acuerdo</Label>
@@ -943,59 +859,72 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
                   <SelectValue placeholder="Seleccionar estado" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Incumplido">
-                    <span className="flex items-center gap-1">
-                      <XCircle className="w-3.5 h-3.5 text-rose-400" />
-                      Incumplido
-                    </span>
-                  </SelectItem>
-                  {todasCuotasPagadas() && (
-                    <SelectItem value="Cumplido">
+                  {detalle.estadosSiguientes.map((e) => (
+                    <SelectItem key={e.estado} value={e.estado}>
                       <span className="flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        Cumplido
+                        {ICONO_ESTADO[e.estado] ?? <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" />}
+                        {e.estado}
                       </span>
                     </SelectItem>
-                  )}
+                  ))}
                 </SelectContent>
               </Select>
+              {!detalle.reglas.todas_pagadas && (
+                <span className="text-[10px] text-slate-500">Cumplido y Cancelado se habilitan con todas las cuotas pagadas</span>
+              )}
             </div>
           </div>
+          )}
 
           {/* Comentario */}
-          {(estadoAcuerdo === 'Incumplido' || estadoAcuerdo === 'Cumplido') && (
+          {estadoAcuerdo && (
             <div className="bg-white rounded-lg p-2 border-2 border-slate-300 space-y-1">
               <Label className="text-xs font-medium text-slate-600 flex items-center gap-1">
-                {estadoAcuerdo === 'Incumplido' ? (
-                  <>
-                    <XCircle className="w-3.5 h-3.5 text-rose-400" />
-                    Comentario de Incumplimiento
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    Comentario
-                  </>
-                )}
+                {ICONO_ESTADO[estadoAcuerdo as EstadoAcuerdo] ?? <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" />}
+                {estadoAcuerdo === 'Incumplido' ? 'Comentario de Incumplimiento' : 'Comentario'} (Obligatorio)
               </Label>
               <Textarea
-                value={comentarioIncumplimiento}
-                onChange={(e) => setComentarioIncumplimiento(e.target.value)}
+                value={comentarioEstado}
+                onChange={(e) => setComentarioEstado(e.target.value)}
                 placeholder={estadoAcuerdo === 'Incumplido' ? 'Ingrese las razones del incumplimiento...' : 'Ingrese un comentario...'}
                 className="min-h-[60px] text-xs border-slate-200 focus:border-sky-300"
               />
+              {(estadoElegido?.requiere_adjunto || detalle.reglas.permite_adjunto) && (
+                <div className="flex items-center gap-2 pt-1">
+                  <Paperclip className="w-3.5 h-3.5 text-slate-500" />
+                  <Label className="text-xs font-medium text-slate-600 shrink-0">
+                    Sustento{estadoElegido?.requiere_adjunto ? ' (obligatorio)' : ''}
+                  </Label>
+                  <Select value={tipoDocumento} onValueChange={(v) => setTipoDocumento(v as TipoDocumentoAdjunto)}>
+                    <SelectTrigger className="!h-7 text-xs w-36">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TIPOS_DOCUMENTO.map((t) => (
+                        <SelectItem key={t} value={t}>{t}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.eml,.msg,.txt,.doc,.docx"
+                    onChange={(e) => setArchivoEstado(e.target.files?.[0] ?? null)}
+                    className="h-7 text-xs flex-1"
+                  />
+                </div>
+              )}
             </div>
           )}
 
           {/* Botones de acción */}
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-            {(estadoAcuerdo === 'Incumplido' || estadoAcuerdo === 'Cumplido') ? (
+            {estadoAcuerdo ? (
               <>
-                <Button variant="outline" onClick={() => { setEstadoAcuerdo(''); setComentarioIncumplimiento(''); }} className="px-6 h-7 border-slate-200 text-slate-500 hover:bg-slate-50">
+                <Button variant="outline" onClick={() => { setEstadoAcuerdo(''); setComentarioEstado(''); setArchivoEstado(null); }} className="px-6 h-7 border-slate-200 text-slate-500 hover:bg-slate-50">
                   CANCELAR
                 </Button>
-                <Button onClick={handleGuardar} className="px-6 h-7 bg-sky-100 hover:bg-sky-200 text-sky-600">
-                  GUARDAR
+                <Button onClick={handleGuardar} disabled={procesando} className="px-6 h-7 bg-sky-100 hover:bg-sky-200 text-sky-600">
+                  {procesando ? 'GUARDANDO...' : 'GUARDAR'}
                 </Button>
               </>
             ) : (
@@ -1005,6 +934,7 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, acuerdo }: ModalEdicio
             )}
           </div>
         </div>
+        )}
       </DialogContent>
     </Dialog>
   );

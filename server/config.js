@@ -69,6 +69,17 @@ export const config = {
     filasPorLote: num(process.env.CARGUE_BATCH_ROWS, 500),
     concurrencia: num(process.env.CARGUE_CONCURRENCY, 4),
   },
+
+  // Reportes personalizados. Corren con un rol de solo lectura (crm_reportes)
+  // por un pool propio y pequeno: un reporte pesado no debe quitarle
+  // conexiones a la operacion. Ver docs/reportes.md.
+  reportes: {
+    databaseUrl: process.env.REPORTES_DATABASE_URL || null,
+    maxConexiones: num(process.env.REPORTES_POOL_MAX, 3),
+    esperaConexionMs: num(process.env.REPORTES_CONNECT_MS, 10_000),
+    tiempoMaximoMs: num(process.env.REPORTES_TIMEOUT_MS, 120_000),
+    filasVistaPrevia: 100,
+  },
 };
 
 if (!config.auth.secret) {

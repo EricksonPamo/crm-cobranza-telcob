@@ -26,11 +26,13 @@ import {
 } from '../ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Plus, Pencil, Trash2, Settings, GitBranch, Eye, EyeOff, Power, PowerOff, Search, Tags, Upload, FileSpreadsheet, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast as notificar } from 'sonner';
+import { toast, confirmar } from '@/app/lib/mensajes';
 import { Checkbox } from '../ui/checkbox';
 import { useDatabase } from '../../context/DatabaseContext';
 import { useAuth } from '../../contexts/AuthContext';
-import { TipificacionImportRow, Producto as ProductoDB, CanalComunicacion, TipificacionTipo, RazonNoPago, Vinculo } from '../../lib/db';
+import { TipificacionImportRow, Producto as ProductoDB, CanalComunicacion, TipificacionTipo, RazonNoPago, Vinculo, type TipificacionRecord, type AcuerdoCiclo } from '../../lib/db';
+import { mensajeError } from '../../lib/formato';
 
 interface Producto {
   id: string;
@@ -97,6 +99,52 @@ interface CicloEstado {
   estadoSiguiente: string;
   tipoUsuario: string;
   estado: 'activo' | 'inactivo';
+  requiereAdjunto: boolean;
+  convierteAcuerdo: boolean;
+}
+
+/**
+ * Campos de la cuenta sobre los que se calcula el % del monto minimo/maximo
+ * (el API valida el acuerdo contra el mismo campo).
+ */
+const CAMPOS_MONTO = ['deudatotal', 'cancelaciondeuda', 'interes'];
+
+/** Registro del API -> fila de la tabla. */
+function aTipificacion(r: TipificacionRecord, idproducto: string): Tipificacion {
+  return {
+    id: r.idtipificacion,
+    productoId: r.idproducto ?? idproducto,
+    canalComunicacion: r.canal_nombre,
+    tipoTipificacion: r.tipo_nombre,
+    codigoAccion: r.codaccion || '',
+    codigoResultado: r.codresultado || '',
+    accion: r.accion || '',
+    resultado: r.resultado || '',
+    resultado1: r.resultado1 || '',
+    resultado2: r.resultado2 || '',
+    resultado3: r.resultado3 || '',
+    resultado4: r.resultado4 || '',
+    resultado5: r.resultado5 || '',
+    tieneRazonNoPago: r.tienerazonnopago || false,
+    tieneVinculo: !!r.mostrarvinculo,
+    destacado: r.destacado === 'si',
+    peso: r.peso,
+    mostrar: r.mostrarweb === 'si',
+    estado: r.estado as 'activo' | 'inactivo',
+  };
+}
+
+function aCiclo(c: AcuerdoCiclo): CicloEstado {
+  return {
+    id: c.idciclo,
+    tipificacionId: c.idtipificacion,
+    estadoActual: c.estadoactual,
+    estadoSiguiente: c.estadosiguiente,
+    tipoUsuario: c.tipousuario,
+    estado: c.estado as 'activo' | 'inactivo',
+    requiereAdjunto: !!c.requiere_adjunto,
+    convierteAcuerdo: !!c.convierte_acuerdo,
+  };
 }
 
 const CANALES_COMUNICACION = [
@@ -136,15 +184,13 @@ const COMPARADORES = [
 const TIPOS_USUARIO = [
   'Administrador',
   'Supervisor',
-  'Cobrador',
-  'Analista',
-  'Contador'
+  'Asesor',
+  'Analista'
 ];
 
 export function Tipificacion() {
   const db = useDatabase();
   const { currentUser } = useAuth();
-  const [productos, setProductos] = useState<Producto[]>([]);
   const [dbProductos, setDbProductos] = useState<ProductoDB[]>([]);
   const [dbCanales, setDbCanales] = useState<CanalComunicacion[]>([]);
   const [dbTipos, setDbTipos] = useState<TipificacionTipo[]>([]);
@@ -155,7 +201,8 @@ export function Tipificacion() {
   const [tipificaciones, setTipificaciones] = useState<Tipificacion[]>([]);
   const [ciclosEstado, setCiclosEstado] = useState<CicloEstado[]>([]);
   const [filteredTipificaciones, setFilteredTipificaciones] = useState<Tipificacion[]>([]);
-  const [camposNumericos, setCamposNumericos] = useState<string[]>([]);
+  const camposNumericos = CAMPOS_MONTO;
+  const [guardando, setGuardando] = useState(false);
   
   // Filtros
   const [filtroProducto, setFiltroProducto] = useState<string>('');
@@ -212,6 +259,8 @@ export function Tipificacion() {
 
   const [configData, setConfigData] = useState({
     maxCuotas: 3,
+    permiteAdjunto: true,
+    adjuntoObligatorio: false,
     montoMinimo: {
       enabled: false,
       comparador: 'mayor_que',
@@ -229,7 +278,9 @@ export function Tipificacion() {
   const [cicloData, setCicloData] = useState({
     estadoActual: '',
     estadoSiguiente: '',
-    tipoUsuario: ''
+    tipoUsuario: '',
+    requiereAdjunto: false,
+    convierteAcuerdo: false,
   });
 
   // Import state
@@ -294,11 +345,6 @@ export function Tipificacion() {
   ];
 
   useEffect(() => {
-    loadProductos();
-    loadTipificaciones();
-    loadCiclosEstado();
-    loadCamposNumericos();
-    initializeSampleData();
     loadDbProductos();
     loadDbCanalesTipos();
     loadRazonesNoPago();
@@ -318,7 +364,7 @@ export function Tipificacion() {
     }
 
     if (filtroCanal && filtroCanal !== 'todos') {
-      filtered = filtered.filter(t => t.canalComunicacion === filtroCanal);
+      filtered = filtered.filter(t => t.canalComunicacion.toUpperCase() === filtroCanal.toUpperCase());
     }
 
     if (filtroTipoTipificacion) {
@@ -364,14 +410,6 @@ export function Tipificacion() {
     setPaginaCiclo(1);
   }, [filtroEstadoActual, filtroEstadoSiguiente, filtroTipoUsuario]);
 
-  const loadProductos = () => {
-    const saved = localStorage.getItem('productos');
-    if (saved) {
-      const allProductos = JSON.parse(saved);
-      setProductos(allProductos.filter((p: Producto) => p.estado === 'activo'));
-    }
-  };
-
   const loadDbProductos = async () => {
     try {
       const productos = await db.getProductos();
@@ -412,52 +450,7 @@ export function Tipificacion() {
     }
   };
 
-  const loadTipificaciones = () => {
-    const saved = localStorage.getItem('tipificaciones');
-    if (saved) {
-      setTipificaciones(JSON.parse(saved));
-    }
-  };
-
-  const loadCiclosEstado = () => {
-    const saved = localStorage.getItem('ciclosEstado');
-    if (saved) {
-      setCiclosEstado(JSON.parse(saved));
-    }
-  };
-
-  const saveTipificaciones = (data: Tipificacion[]) => {
-    localStorage.setItem('tipificaciones', JSON.stringify(data));
-    setTipificaciones(data);
-  };
-
-  const saveCiclosEstado = (data: CicloEstado[]) => {
-    localStorage.setItem('ciclosEstado', JSON.stringify(data));
-    setCiclosEstado(data);
-  };
-
-  const loadCamposNumericos = () => {
-    const saved = localStorage.getItem('plantillas_cargue');
-    if (saved) {
-      const plantillas: CampoPlantilla[] = JSON.parse(saved);
-      // Filtrar solo campos numéricos del tipo de cargue "Obligación" que tienen un "Campo Origen" definido
-      const camposNumericosObligacion = plantillas
-        .filter((campo) => 
-          campo.tipoCargue === 'Obligación' && 
-          campo.tipoDato === 'Numerico' && 
-          campo.campoOrigen && 
-          campo.campoOrigen.trim() !== '' &&
-          campo.estado === 'activo'
-        )
-        .map((campo) => campo.campoOrigen);
-      
-      // Eliminar duplicados
-      const camposUnicos = Array.from(new Set(camposNumericosObligacion));
-      setCamposNumericos(camposUnicos);
-    }
-  };
-
-  const handleBuscar = async () => {
+  const handleBuscar = async (silencioso = false) => {
     // Validar que se hayan seleccionado los filtros
     if (!filtroProducto) {
       toast.error('Debe seleccionar un Producto');
@@ -468,45 +461,25 @@ export function Tipificacion() {
       return;
     }
 
-    setHasSearched(true);
-
     try {
-      // Fetch tipificaciones by product from the database
-      const records = await db.getTipificacionesByProducto(filtroProducto);
-
-      // Filter by canal (case-insensitive, preserving ñ/tildes)
+      // Incluye las inactivas para poder reactivarlas desde aqui.
+      const records = await db.getTipificacionesByProducto(filtroProducto, { inactivas: true });
       const canalNombre = filtroCanal.toUpperCase();
       const filtered = records
         .filter(r => r.canal_nombre.toUpperCase() === canalNombre)
-        .map(r => ({
-          id: r.idtipificacion,
-          productoId: filtroProducto,
-          canalComunicacion: r.canal_nombre,
-          tipoTipificacion: r.tipo_nombre,
-          codigoAccion: r.codaccion || '',
-          codigoResultado: r.codresultado || '',
-          accion: r.accion || '',
-          resultado: r.resultado || '',
-          resultado1: r.resultado1 || '',
-          resultado2: r.resultado2 || '',
-          resultado3: r.resultado3 || '',
-          resultado4: r.resultado4 || '',
-          resultado5: r.resultado5 || '',
-          tieneRazonNoPago: r.tienerazonnopago || false,
-          destacado: r.destacado === 'si',
-          peso: r.peso,
-          mostrar: r.mostrarweb === 'si',
-          estado: r.estado as 'activo' | 'inactivo',
-        }))
-        .sort((a, b) => (b.peso || 0) - (a.peso || 0));
+        .map(r => aTipificacion(r, filtroProducto));
 
-      setFilteredTipificaciones(filtered);
-      toast.success(`Búsqueda realizada: ${filtered.length} tipificación(es) encontrada(s)`);
-    } catch (error: any) {
-      console.error('Error buscando tipificaciones:', error);
-      toast.error('Error al buscar tipificaciones');
-      setFilteredTipificaciones([]);
+      setTipificaciones(filtered);
+      setHasSearched(true);
+      if (!silencioso) notificar.success(`Búsqueda realizada: ${filtered.length} tipificación(es) encontrada(s)`);
+    } catch (error) {
+      toast.error(mensajeError(error, 'Error al buscar tipificaciones'));
+      setTipificaciones([]);
     }
+  };
+
+  const refrescar = async () => {
+    if (hasSearched && filtroProducto && filtroCanal) await handleBuscar(true);
   };
 
   const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
@@ -527,7 +500,7 @@ export function Tipificacion() {
       if (!canal) { toast.error('Canal de comunicación no encontrado'); return; }
       if (!tipo) { toast.error('Tipo de tipificación no encontrado'); return; }
 
-      await db.createTipificacion({
+      const datos = {
         idcanalcomunicacion: canal.idcanalcomunicacion,
         idtipotipificacion: tipo.idtipotipificacion,
         codaccion: formData.codigoAccion || undefined,
@@ -546,85 +519,161 @@ export function Tipificacion() {
         tienerazonnopago: formData.tieneRazonNoPago || false,
         idusuario: userId,
         estado: formData.estado || 'activo',
+        mostrarvinculo: !!formData.tieneVinculo,
         razonesNoPago: formData.tieneRazonNoPago ? selectedRazones : [],
         vinculos: formData.tieneVinculo ? selectedVinculos : [],
-      });
+      };
 
-      toast.success('Tipificación creada correctamente');
-      resetForm();
-
-      // Refresh the list if search was already performed
-      if (hasSearched && filtroProducto && filtroCanal) {
-        await handleBuscar();
+      setGuardando(true);
+      if (editingTipificacion) {
+        await db.updateTipificacion(editingTipificacion.id, datos);
+        toast.success('Tipificación actualizada correctamente');
+      } else {
+        await db.createTipificacion({ ...datos, idproducto: formData.productoId });
+        toast.success('Tipificación creada correctamente');
       }
-    } catch (error: any) {
-      console.error('Error guardando tipificación:', error);
-      toast.error(error?.message || 'Error al guardar la tipificación');
+      resetForm();
+      await refrescar();
+    } catch (error) {
+      toast.error(mensajeError(error, 'Error al guardar la tipificación'));
+    } finally {
+      setGuardando(false);
     }
   };
 
-  const handleEdit = (tipificacion: Tipificacion) => {
+  const handleEdit = async (tipificacion: Tipificacion) => {
     setEditingTipificacion(tipificacion);
     setFormData(tipificacion);
+    setSelectedRazones([]);
+    setSelectedVinculos([]);
     setIsDialogOpen(true);
-  };
-
-  const handleDelete = (id: string) => {
-    if (confirm('¿Está seguro de eliminar esta tipificación?')) {
-      const updated = tipificaciones.filter((t) => t.id !== id);
-      saveTipificaciones(updated);
-      toast.success('Tipificación eliminada correctamente');
+    try {
+      const [razones, vincs] = await Promise.all([
+        db.getTipificacionRazonesNoPago(tipificacion.id),
+        db.getTipificacionVinculos(tipificacion.id),
+      ]);
+      setSelectedRazones(razones.filter(r => r.estado === 'activo').map(r => r.idrazonnopago));
+      const idsVinculo = vincs.filter(v => v.estado === 'activo').map(v => v.idvinculo);
+      setSelectedVinculos(idsVinculo);
+      if (idsVinculo.length > 0) setFormData(prev => ({ ...prev, tieneVinculo: true }));
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudieron cargar las razones y vínculos'));
     }
   };
 
-  const handleToggleEstado = (id: string) => {
-    const updated = tipificaciones.map((t) =>
-      t.id === id ? { ...t, estado: t.estado === 'activo' ? 'inactivo' : 'activo' } as Tipificacion : t
-    );
-    saveTipificaciones(updated);
-    toast.success('Estado actualizado correctamente');
+  const handleDelete = async (id: string) => {
+    if (!(await confirmar('¿Está seguro de eliminar esta tipificación? Dejará de estar disponible en la ficha.'))) return;
+    try {
+      await db.deleteTipificacion(id);
+      toast.success('Tipificación eliminada correctamente');
+      await refrescar();
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo eliminar la tipificación'));
+    }
   };
 
-  const handleToggleMostrar = (id: string) => {
-    const updated = tipificaciones.map((t) =>
-      t.id === id ? { ...t, mostrar: !t.mostrar } : t
-    );
-    saveTipificaciones(updated);
-    toast.success('Visibilidad actualizada correctamente');
+  const handleToggleEstado = async (id: string) => {
+    const actual = tipificaciones.find((t) => t.id === id);
+    if (!actual) return;
+    const estado = actual.estado === 'activo' ? 'inactivo' : 'activo';
+    try {
+      await db.updateTipificacion(id, { estado });
+      setTipificaciones((prev) => prev.map((t) => (t.id === id ? { ...t, estado } : t)));
+      toast.success('Estado actualizado correctamente');
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo actualizar el estado'));
+    }
   };
 
-  const handleOpenConfig = (tipificacion: Tipificacion) => {
+  const handleToggleMostrar = async (id: string) => {
+    const actual = tipificaciones.find((t) => t.id === id);
+    if (!actual) return;
+    try {
+      await db.updateTipificacion(id, { mostrarweb: actual.mostrar ? 'no' : 'si' });
+      setTipificaciones((prev) => prev.map((t) => (t.id === id ? { ...t, mostrar: !t.mostrar } : t)));
+      toast.success('Visibilidad actualizada correctamente');
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo actualizar la visibilidad'));
+    }
+  };
+
+  const handleOpenConfig = async (tipificacion: Tipificacion) => {
     setConfigTipificacion(tipificacion);
+    let cfg = null;
+    try {
+      cfg = await db.getTipificacionConfig(tipificacion.id);
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo cargar la configuración'));
+      return;
+    }
     setConfigData({
-      maxCuotas: tipificacion.maxCuotas || 3,
-      montoMinimo: tipificacion.montoMinimo || {
-        enabled: false,
-        comparador: 'mayor_que',
-        campo: 'saldoacobrar',
-        porcentaje: 0
+      maxCuotas: cfg?.maxcuotas ?? 3,
+      permiteAdjunto: cfg?.permite_adjunto ?? true,
+      adjuntoObligatorio: cfg?.adjunto_obligatorio ?? false,
+      montoMinimo: {
+        enabled: cfg?.montomin_activo ?? false,
+        comparador: cfg?.montomin_comparador || 'mayor_igual',
+        campo: cfg?.montomin_campo || 'deudatotal',
+        porcentaje: Number(cfg?.montomin_porcentaje ?? 0),
       },
-      montoMaximo: tipificacion.montoMaximo || {
-        enabled: false,
-        comparador: 'menor_que',
-        campo: 'saldoacobrar',
-        porcentaje: 0
-      }
+      montoMaximo: {
+        enabled: cfg?.montomax_activo ?? false,
+        comparador: cfg?.montomax_comparador || 'menor_igual',
+        campo: cfg?.montomax_campo || 'deudatotal',
+        porcentaje: Number(cfg?.montomax_porcentaje ?? 0),
+      },
     });
     setIsConfigDialogOpen(true);
   };
 
-  const handleSaveConfig = (e: SyntheticEvent<HTMLFormElement>) => {
+  const handleSaveConfig = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!configTipificacion) return;
+    if (!(configData.maxCuotas >= 1)) {
+      toast.error('La cantidad máxima de cuotas debe ser al menos 1');
+      return;
+    }
+    const { montoMinimo: min, montoMaximo: max } = configData;
+    if ((min.enabled && !min.campo) || (max.enabled && !max.campo)) {
+      toast.error('Seleccione el campo sobre el que se calcula el monto');
+      return;
+    }
+    if (min.enabled && max.enabled && min.campo === max.campo && min.porcentaje > max.porcentaje) {
+      toast.error('El porcentaje mínimo no puede ser mayor que el máximo');
+      return;
+    }
 
-    const updated = tipificaciones.map((t) =>
-      t.id === configTipificacion.id
-        ? { ...t, ...configData }
-        : t
-    );
-    saveTipificaciones(updated);
-    toast.success('Configuración guardada correctamente');
-    setIsConfigDialogOpen(false);
+    setGuardando(true);
+    try {
+      await db.saveTipificacionConfig(configTipificacion.id, {
+        maxcuotas: configData.maxCuotas,
+        permite_adjunto: configData.permiteAdjunto,
+        adjunto_obligatorio: configData.permiteAdjunto && configData.adjuntoObligatorio,
+        montomin_activo: min.enabled,
+        montomin_comparador: min.enabled ? min.comparador : null,
+        montomin_campo: min.enabled ? min.campo : null,
+        montomin_porcentaje: min.enabled ? String(min.porcentaje) : null,
+        montomax_activo: max.enabled,
+        montomax_comparador: max.enabled ? max.comparador : null,
+        montomax_campo: max.enabled ? max.campo : null,
+        montomax_porcentaje: max.enabled ? String(max.porcentaje) : null,
+      });
+      toast.success('Configuración guardada correctamente');
+      setIsConfigDialogOpen(false);
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo guardar la configuración'));
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const cargarCiclos = async (idtipificacion: string) => {
+    try {
+      setCiclosEstado((await db.getAcuerdoCiclos(idtipificacion)).map(aCiclo));
+    } catch (error) {
+      setCiclosEstado([]);
+      toast.error(mensajeError(error, 'No se pudo cargar el ciclo del acuerdo'));
+    }
   };
 
   const handleOpenCiclo = (tipificacion: Tipificacion) => {
@@ -634,45 +683,77 @@ export function Tipificacion() {
     setFiltroEstadoSiguiente('');
     setFiltroTipoUsuario('');
     setPaginaCiclo(1);
+    setCiclosEstado([]);
     setIsCicloDialogOpen(true);
+    cargarCiclos(tipificacion.id);
   };
 
-  const handleAddCiclo = (e: SyntheticEvent<HTMLFormElement>) => {
+  const handleAddCiclo = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!cicloTipificacion) return;
+    if (!cicloData.estadoActual || !cicloData.estadoSiguiente || !cicloData.tipoUsuario) {
+      toast.error('Seleccione el estado actual, el estado siguiente y el tipo de usuario');
+      return;
+    }
+    if (cicloData.estadoActual === cicloData.estadoSiguiente) {
+      toast.error('El estado siguiente debe ser distinto del estado actual');
+      return;
+    }
 
-    const newCiclo: CicloEstado = {
-      id: Date.now().toString(),
-      tipificacionId: cicloTipificacion.id,
-      estadoActual: cicloData.estadoActual,
-      estadoSiguiente: cicloData.estadoSiguiente,
-      tipoUsuario: cicloData.tipoUsuario,
-      estado: 'activo'
-    };
-
-    saveCiclosEstado([...ciclosEstado, newCiclo]);
-    toast.success('Ciclo de estado agregado correctamente');
-    
-    setCicloData({
-      estadoActual: '',
-      estadoSiguiente: '',
-      tipoUsuario: ''
-    });
+    try {
+      await db.saveAcuerdoCiclo({
+        idtipificacion: cicloTipificacion.id,
+        estadoactual: cicloData.estadoActual,
+        estadosiguiente: cicloData.estadoSiguiente,
+        tipousuario: cicloData.tipoUsuario,
+        estado: 'activo',
+        requiere_adjunto: cicloData.requiereAdjunto,
+        convierte_acuerdo: cicloData.convierteAcuerdo,
+      });
+      toast.success('Ciclo de estado guardado correctamente');
+      setCicloData({
+        estadoActual: '',
+        estadoSiguiente: '',
+        tipoUsuario: '',
+        requiereAdjunto: false,
+        convierteAcuerdo: false,
+      });
+      await cargarCiclos(cicloTipificacion.id);
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo guardar el ciclo'));
+    }
   };
 
-  const handleToggleCicloEstado = (id: string) => {
-    const updated = ciclosEstado.map((c) =>
-      c.id === id ? { ...c, estado: c.estado === 'activo' ? 'inactivo' : 'activo' } as CicloEstado : c
-    );
-    saveCiclosEstado(updated);
-    toast.success('Estado del ciclo actualizado');
+  const handleToggleCicloEstado = async (id: string) => {
+    const ciclo = ciclosEstado.find((c) => c.id === id);
+    if (!ciclo) return;
+    try {
+      // El alta es un upsert por (tipificacion, estado actual, siguiente, usuario).
+      await db.saveAcuerdoCiclo({
+        idtipificacion: ciclo.tipificacionId,
+        estadoactual: ciclo.estadoActual,
+        estadosiguiente: ciclo.estadoSiguiente,
+        tipousuario: ciclo.tipoUsuario,
+        estado: ciclo.estado === 'activo' ? 'inactivo' : 'activo',
+        requiere_adjunto: ciclo.requiereAdjunto,
+        convierte_acuerdo: ciclo.convierteAcuerdo,
+      });
+      toast.success('Estado del ciclo actualizado');
+      await cargarCiclos(ciclo.tipificacionId);
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo actualizar el ciclo'));
+    }
   };
 
-  const handleDeleteCiclo = (id: string) => {
-    if (confirm('¿Está seguro de eliminar este ciclo?')) {
-      const updated = ciclosEstado.filter((c) => c.id !== id);
-      saveCiclosEstado(updated);
+  const handleDeleteCiclo = async (id: string) => {
+    const ciclo = ciclosEstado.find((c) => c.id === id);
+    if (!ciclo || !(await confirmar('¿Está seguro de eliminar este ciclo?'))) return;
+    try {
+      await db.deleteAcuerdoCiclo(id);
       toast.success('Ciclo eliminado correctamente');
+      await cargarCiclos(ciclo.tipificacionId);
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo eliminar el ciclo'));
     }
   };
 
@@ -743,11 +824,6 @@ export function Tipificacion() {
       totalPaginas,
       paginaActual: paginaCiclo
     };
-  };
-
-  const initializeSampleData = () => {
-    // DESHABILITADO TEMPORALMENTE para mejorar rendimiento
-    // Código comentado para evitar errores de TypeScript con código inalcanzable
   };
 
   // =============================================
@@ -910,8 +986,7 @@ export function Tipificacion() {
       }
       toast.success(msg);
 
-      // Refresh data from API
-      await loadTipificacionesFromDB();
+      await refrescar();
 
       // Reset import state
       setShowImportDialog(false);
@@ -923,39 +998,6 @@ export function Tipificacion() {
       toast.error(error?.message || 'Error al importar tipificaciones');
     } finally {
       setImporting(false);
-    }
-  };
-
-  const loadTipificacionesFromDB = async () => {
-    try {
-      const records = await db.getTipificaciones();
-      const mapped: Tipificacion[] = records.map(r => ({
-        id: r.idtipificacion,
-        productoId: '',
-        canalComunicacion: r.canal_nombre,
-        tipoTipificacion: r.tipo_nombre,
-        codigoAccion: r.codaccion || '',
-        codigoResultado: r.codresultado || '',
-        accion: r.accion || '',
-        resultado: r.resultado || '',
-        resultado1: r.resultado1 || '',
-        resultado2: r.resultado2 || '',
-        resultado3: r.resultado3 || '',
-        resultado4: r.resultado4 || '',
-        resultado5: r.resultado5 || '',
-        tieneRazonNoPago: r.tienerazonnopago || false,
-          destacado: r.destacado === 'si',
-          peso: r.peso,
-          mostrar: r.mostrarweb === 'si',
-          estado: r.estado as 'activo' | 'inactivo',
-        }));
-      // Merge with existing localStorage data
-      const existing = tipificaciones;
-      const merged = [...existing, ...mapped.filter(m => !existing.some(e => e.id === m.id))];
-      setTipificaciones(merged);
-      saveTipificaciones(merged);
-    } catch (error: any) {
-      console.error('Error loading tipificaciones from DB:', error);
     }
   };
 
@@ -1025,7 +1067,7 @@ export function Tipificacion() {
             </Select>
           </div>
 
-          <Button size="sm" onClick={handleBuscar} className="h-7 text-xs px-3">
+          <Button size="sm" onClick={() => handleBuscar()} className="h-7 text-xs px-3">
             <Search className="w-3 h-3 mr-1" />
             Buscar
           </Button>
@@ -1433,7 +1475,7 @@ export function Tipificacion() {
                     </div>
 
                     <div className="flex gap-3 pt-3">
-                      <Button type="submit" className="flex-1 !h-7">
+                      <Button type="submit" disabled={guardando} className="flex-1 !h-7">
                         {editingTipificacion ? 'Actualizar' : 'Crear Tipificación'}
                       </Button>
                       <Button
@@ -1548,7 +1590,7 @@ export function Tipificacion() {
                       )}
                     </TableCell>
                     <TableCell className="text-center whitespace-nowrap p-1 border-r border-gray-300">
-                      {tipificacion.tieneRazonNoPago ? (
+                      {tipificacion.destacado ? (
                         <span className="text-green-600 font-medium">SÍ</span>
                       ) : (
                         <span className="text-gray-400">NO</span>
@@ -1868,8 +1910,36 @@ export function Tipificacion() {
                 </div>
               </div>
 
+              {/* Sustentos del acuerdo */}
+              <div className="p-3 border-2 border-slate-300 rounded-lg space-y-2">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="permiteAdjunto"
+                    checked={configData.permiteAdjunto}
+                    onCheckedChange={(checked) =>
+                      setConfigData({ ...configData, permiteAdjunto: !!checked, adjuntoObligatorio: !!checked && configData.adjuntoObligatorio })
+                    }
+                  />
+                  <Label htmlFor="permiteAdjunto" className="text-xs font-semibold text-slate-700">
+                    Permite adjuntar sustento
+                  </Label>
+                </div>
+                {configData.permiteAdjunto && (
+                  <div className="flex items-center gap-2 pl-6">
+                    <Checkbox
+                      id="adjuntoObligatorio"
+                      checked={configData.adjuntoObligatorio}
+                      onCheckedChange={(checked) => setConfigData({ ...configData, adjuntoObligatorio: !!checked })}
+                    />
+                    <Label htmlFor="adjuntoObligatorio" className="text-xs font-medium text-slate-600">
+                      El sustento es obligatorio al crear el acuerdo
+                    </Label>
+                  </div>
+                )}
+              </div>
+
               <div className="flex gap-3 pt-3">
-                <Button type="submit" className="flex-1 !h-7">
+                <Button type="submit" disabled={guardando} className="flex-1 !h-7">
                   Guardar Configuración
                 </Button>
                 <Button
@@ -1964,6 +2034,25 @@ export function Tipificacion() {
                     </div>
                   </div>
 
+                  <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id="requiereAdjunto"
+                        checked={cicloData.requiereAdjunto}
+                        onCheckedChange={(checked) => setCicloData({ ...cicloData, requiereAdjunto: !!checked })}
+                      />
+                      <Label htmlFor="requiereAdjunto" className="text-xs font-medium text-slate-600">Requiere adjunto</Label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id="convierteAcuerdo"
+                        checked={cicloData.convierteAcuerdo}
+                        onCheckedChange={(checked) => setCicloData({ ...cicloData, convierteAcuerdo: !!checked })}
+                      />
+                      <Label htmlFor="convierteAcuerdo" className="text-xs font-medium text-slate-600">Convierte el pre-acuerdo en acuerdo</Label>
+                    </div>
+                  </div>
+
                   <Button type="submit" className="!h-7">
                     Guardar
                   </Button>
@@ -2036,13 +2125,20 @@ export function Tipificacion() {
                             <TableRow key={ciclo.id} className="border-b-2 border-slate-300">
                               <TableCell className="font-medium border-r-2 border-slate-300" style={{ width: '130px', minWidth: '130px', maxWidth: '130px' }}>{ciclo.estadoActual}</TableCell>
                               <TableCell className="border-r-2 border-slate-300" style={{ width: '130px', minWidth: '130px', maxWidth: '130px' }}>{ciclo.estadoSiguiente}</TableCell>
-                              <TableCell className="border-r-2 border-slate-300" style={{ width: '100px', minWidth: '100px', maxWidth: '100px' }}>{ciclo.tipoUsuario}</TableCell>
+                              <TableCell className="border-r-2 border-slate-300" style={{ width: '100px', minWidth: '100px', maxWidth: '100px' }}>
+                                {ciclo.tipoUsuario}
+                                {(ciclo.requiereAdjunto || ciclo.convierteAcuerdo) && (
+                                  <div className="text-[10px] text-slate-500">
+                                    {[ciclo.requiereAdjunto && 'Adjunto', ciclo.convierteAcuerdo && 'Convierte'].filter(Boolean).join(' · ')}
+                                  </div>
+                                )}
+                              </TableCell>
                               <TableCell className="border-r-2 border-slate-300" style={{ width: '70px', minWidth: '70px', maxWidth: '70px' }}>
                                 <span
                                   className={`px-2 py-1 rounded-full text-xs font-medium ${
                                     ciclo.estado === 'activo'
                                       ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-slate-100 text-slate-800'
+                                      : 'bg-red-100 text-red-700'
                                   }`}
                                 >
                                   {ciclo.estado === 'activo' ? 'Activo' : 'Inactivo'}

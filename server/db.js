@@ -1,6 +1,11 @@
 import pg from 'pg';
 import { config } from './config.js';
 
+// DATE (oid 1082) se devuelve como texto 'YYYY-MM-DD'. Por defecto pg lo
+// convierte en un Date a medianoche local, y al serializarlo a JSON en UTC
+// una fecha de compromiso o de pago puede correrse un dia.
+pg.types.setTypeParser(1082, (valor) => valor);
+
 // El pool por defecto de pg es max:10, insuficiente y a la vez peligroso:
 // /personas/batch lanzaba 8 queries en paralelo, asi que tres cargues
 // simultaneos lo agotaban y congelaban el resto del API.

@@ -8,7 +8,11 @@ import { Cobranza } from './components/Cobranza';
 import { Configuracion } from './components/Configuracion';
 import { ModulePlaceholder } from './components/ModulePlaceholder';
 import { FichaGestion } from './components/cobranza/FichaGestion';
-import { UserCircle, DollarSign, FileText, Calculator } from 'lucide-react';
+import { Indicadores } from './components/indicadores/Indicadores';
+import { Resultados } from './components/indicadores/Resultados';
+import { EjecucionTareas } from './components/tareas/EjecucionTareas';
+import { Reportes } from './components/reportes/Reportes';
+import { UserCircle, DollarSign, Calculator } from 'lucide-react';
 import React from 'react';
 
 // Componente para proteger rutas
@@ -56,14 +60,20 @@ export const router = createBrowserRouter([
         element: <FichaGestion />,
       },
       {
+        path: 'indicadores',
+        element: <Indicadores />,
+      },
+      {
+        path: 'tareas',
+        element: <EjecucionTareas />,
+      },
+      {
+        path: 'resultados',
+        element: <Resultados />,
+      },
+      {
         path: 'reportes',
-        element: (
-          <ModulePlaceholder
-            title="Reportes"
-            description="Reportes y estadísticas"
-            icon={FileText}
-          />
-        ),
+        element: <Reportes />,
       },
       {
         path: 'contabilidad',

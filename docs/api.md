@@ -21,7 +21,7 @@ además qué perfiles la pueden usar:
 |---|---|
 | `soloAdmin` | Administrador |
 | `administracion` | Administrador, Supervisor |
-| `operacion` | Administrador, Supervisor, Cobrador |
+| `operacion` | Administrador, Supervisor, Asesor |
 | `lectura` | los cinco |
 
 `idusuario` e `idusuariomod` se toman **de la sesión**, nunca del cuerpo de la
@@ -53,9 +53,14 @@ GET    /api/empresas                 POST/PUT/DELETE  (admin)
 GET    /api/productos                POST/PUT/DELETE  (admin)
 GET    /api/bases                    POST/PUT/DELETE  (admin+supervisor)
 PUT    /api/bases/:id/cargue-gestionar
-GET    /api/usuarios                 POST/PUT/DELETE  (admin)
+GET    /api/usuarios                 POST/PUT/DELETE  (admin)  ?estado=activo|inactivo
 PUT    /api/usuarios/:id/password    reseteo por administrador
+GET    /api/productos/:id/config     PUT  cronómetro de la Ficha, fichas abiertas,
+                                     reprogramación, metas, tipos y permisos finos
 ```
+
+`DELETE /api/usuarios/:id` desactiva (el usuario conserva su historial de gestiones).
+Usuario y email son únicos; el teléfono, si viene, tiene 9 dígitos.
 
 Catálogos de solo lectura: `/cargue-tipos`, `/origenes`, `/retiro-tipos`, `/tablas`,
 `/dato-tipos`, `/ficha-tipo-dato`, `/ficha-segmento`, `/vinculos`, `/razon-nopago`,
@@ -89,7 +94,7 @@ POST   /api/retiros/preview    ·  /api/retiros/upload
 
 ```
 GET    /api/tipificacion                     POST / PUT / DELETE
-GET    /api/tipificacion/producto/:idproducto
+GET    /api/tipificacion/producto/:idproducto   ?inactivas=1 (pantalla de configuración)
 POST   /api/tipificacion/import              CSV
 GET    /api/tipificacion-razonnopago/:id     POST
 GET    /api/tipificacion-vinculo/:id         POST
@@ -115,7 +120,7 @@ DELETE /api/ficha/:idcuenta/bloqueo
 GET    /api/gestiones            ?idproducto&identificacion&cuenta&nombre&telefono&
                                   idtipificacion&codtipo&idusuario&desde&hasta&destacado
 GET    /api/gestiones/cuenta/:idcuenta
-GET    /api/gestiones/telefonos/:idcuenta   resumen CD/CI/NOC + teléfonos sin gestión
+GET    /api/gestiones/telefonos/:idcuenta   resumen CD/CI/NC + teléfonos sin gestión
 POST   /api/gestiones
 
 GET    /api/acuerdos      ·  GET /api/preacuerdos
@@ -134,6 +139,76 @@ POST   /api/cola/cargar
 POST   /api/asignaciones         asignación masiva de cartera
 GET    /api/dashboard/resumen    lee el rollup, no escanea gestion
 ```
+
+### Implementaciones
+
+```
+GET    /api/indicadores          ?desde&hasta&idusuario|todos&idproducto&idbase  (máx. 93 días)
+GET    /api/indicadores/hora     ?dia&...            detalle por hora de un día
+GET    /api/resultados           ?idbase&agrupar=segmento|agente
+
+GET    /api/segmentos            POST / PUT            catálogo (admin+supervisor)
+GET    /api/cartera-segmento/resumen   ?idbase
+GET    /api/cartera-segmento     ?idbase&idsegmento&identificacion   paginado
+POST   /api/cartera-segmento/cargar    { idbase, filas:[{identificacion, segmento}], crearSegmentos }
+DELETE /api/cartera-segmento/lote/:lote          revierte una carga
+DELETE /api/cartera-segmento/:id
+GET    /api/usuario-segmento                     usuarios con su segmento vigente
+GET    /api/usuario-segmento/:idusuario/historial
+PUT    /api/usuario-segmento/:idusuario          { idsegmento|null, motivo }
+
+GET    /api/tareas               ?idproducto&idbase&anuladas=1   (Asesor: solo las suyas)
+GET    /api/tareas/:id           tarea + identificaciones con su avance
+POST   /api/tareas               { idproducto, idbase, nombre, fechainicio, fechafin,
+                                   usuarios[], identificaciones[] }
+PUT    /api/tareas/:id           nombre, descripción, ventana, usuarios, estado
+POST   /api/tareas/:id/identificaciones
+DELETE /api/tareas/:id/identificaciones/:identificacion
+GET    /api/tareas/:id/gestiones/:identificacion   gestiones de la identificación en la ventana
+GET    /api/tareas/:id/indicadores   totales (CD, CI, NC, PP, CV, PA, PG) y fila por usuario asignado
+GET    /api/tareas?mias=1        tareas activas asignadas al usuario (módulo Tareas)
+GET    /api/tareas/:id/progreso  avance de la tarea para quien la gestiona
+POST   /api/tareas/:id/siguiente { actual? }  siguiente cliente pendiente y bloqueo de su Ficha
+```
+
+El avance, el detalle y los indicadores de una tarea solo cuentan las gestiones
+hechas por sus usuarios asignados dentro de la ventana de la tarea.
+La creación y administración de tareas está en Configuración > Tareas; el módulo
+Tareas es la ejecución: cada usuario asignado pide el siguiente cliente con
+`/siguiente`, que nunca entrega un cliente ya gestionado en la tarea ni uno que
+otro usuario tiene abierto (bloqueo de la Ficha de cualquiera de sus cuentas).
+
+Definiciones de los indicadores: **CEF** (contacto efectivo) = CD, PP, CV, PA o PG;
+**TRE** = contacto con tercero (CI); **NC** = no contacto; **PDP** = acuerdos y
+pre-acuerdos creados por el agente. *Pagos confirmados* son los registrados en las
+cuotas; *recaudo* son los pagos del cargue del banco sobre cuentas con acuerdo del
+agente. Las metas son las diarias del producto (`producto_config`) multiplicadas
+por los días transcurridos del periodo (y por agente si se ven todos). El
+cumplimiento del PDP por hora agrupa las cuotas que vencen ese día según la hora
+en que se negociaron.
+
+Las identificaciones de una carga de segmentación o de una tarea se validan contra
+la base: las que no están se informan y no se cargan.
+
+### Reportes personalizados
+
+```
+GET    /api/reportes                      admin: todos; resto: los asignados y activos
+GET    /api/reportes/:id                  definición y opciones de sus listas
+                                          (sentencia, motivo y usuarios solo para admin)
+GET    /api/reportes/:id/versiones        (admin)
+POST   /api/reportes                      (admin) { nombre, descripcion, motivo, tipo_origen,
+                                          sentencia, limite_filas, parametros[], usuarios[] }
+PUT    /api/reportes/:id                  (admin) + motivo_cambio si cambia la definición
+PUT    /api/reportes/:id/estado           (admin) { estado }
+POST   /api/reportes/probar               (admin) definición + valores: primeras 20 filas
+POST   /api/reportes/:id/vista-previa     { valores }  primeras 100 filas
+POST   /api/reportes/:id/exportar         { valores }  text/csv (; y BOM), cabeceras
+                                          X-Reporte-Registros, X-Reporte-Truncado
+```
+
+Las consultas corren con el rol de solo lectura `crm_reportes` y cada ejecución
+queda en `reporte_ejecucion`. Ver [reportes.md](reportes.md).
 
 ## Errores
 

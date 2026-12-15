@@ -54,6 +54,7 @@ export interface PerfilUsuario {
   password_hash: string;
   nombre_completo: string;
   email: string;
+  telefono: string | null;
   tipo_usuario: string;
   estado: string;
   ultimo_acceso: string | null;
@@ -274,7 +275,7 @@ export async function getUsuarioByUsername(username: string) {
   return apiFetch<PerfilUsuario>(`/usuarios/username/${encodeURIComponent(username)}`);
 }
 
-export async function createUsuario(data: Omit<PerfilUsuario, 'id' | 'fecha_creacion' | 'fecha_actualizacion' | 'ultimo_acceso'>) {
+export async function createUsuario(data: Omit<PerfilUsuario, 'id' | 'password_hash' | 'fecha_creacion' | 'fecha_actualizacion' | 'ultimo_acceso'> & { password: string }) {
   return apiPost<PerfilUsuario>('/usuarios', data);
 }
 
@@ -284,6 +285,11 @@ export async function updateUsuario(id: string, data: Partial<PerfilUsuario>) {
 
 export async function deleteUsuario(id: string) {
   return apiDelete<void>(`/usuarios/${id}`);
+}
+
+/** Reseteo de contrasena por un administrador. */
+export async function cambiarPasswordUsuario(id: string, password: string) {
+  return apiPut<{ success: boolean }>(`/usuarios/${id}/password`, { password });
 }
 
 // =====================================================
@@ -750,14 +756,18 @@ export interface TipificacionRecord {
   fechamodificacion: string | null;
   idusuariomod: string;
   estado: string;
+  idproducto?: string | null;
+  mostrarvinculo?: boolean | null;
 }
 
 export async function getTipificaciones() {
   return apiFetch<TipificacionRecord[]>('/tipificacion');
 }
 
-export async function getTipificacionesByProducto(idproducto: string) {
-  return apiFetch<TipificacionRecord[]>(`/tipificacion/producto/${idproducto}`);
+export async function getTipificacionesByProducto(idproducto: string, opciones: { inactivas?: boolean } = {}) {
+  return apiFetch<TipificacionRecord[]>(
+    `/tipificacion/producto/${idproducto}${opciones.inactivas ? '?inactivas=1' : ''}`
+  );
 }
 
 export interface TipificacionImportRow {
@@ -823,6 +833,8 @@ export async function createTipificacion(data: {
   tienerazonnopago?: boolean;
   idusuario: string;
   estado?: string;
+  idproducto?: string | null;
+  mostrarvinculo?: boolean;
   razonesNoPago?: string[];
   vinculos?: string[];
 }) {
@@ -861,6 +873,7 @@ export interface UsuarioSesion {
   username: string;
   nombre_completo: string;
   email: string;
+  telefono?: string | null;
   tipo_usuario: string;
   estado: string;
 }
@@ -943,6 +956,22 @@ export interface CuentaGestion {
   mejor_gestion: string | null;
   idagente: string | null;
   agente: string | null;
+  /** Ultimos acuerdos de la cuenta (el vigente primero). */
+  acuerdos?: AcuerdoResumenCuenta[];
+}
+
+export interface AcuerdoResumenCuenta {
+  idacuerdo: string;
+  tipo: 'acuerdo' | 'pre-acuerdo';
+  estadoacuerdo: string;
+  codtipotipificacion: string | null;
+  tipo_acuerdo: string | null;
+  tipificacion: string | null;
+  montonegociado: number | string | null;
+  cantidadcuotas: number | null;
+  moneda: string | null;
+  fechacreacion: string;
+  vigente: boolean;
 }
 
 export interface FiltrosCuentas {
@@ -950,6 +979,7 @@ export interface FiltrosCuentas {
   identificacion?: string;
   cuenta?: string;
   nombre?: string;
+  telefono?: string;
   estado?: string;
   idbase?: string;
   idusuario?: string;
@@ -966,6 +996,18 @@ export async function getCuenta(idcuenta: string) {
 }
 
 // ---------- Ficha ----------
+
+export interface ConfigProducto {
+  tiempo_gestion_seg: number;
+  alerta_seg: number;
+  max_fichas_abiertas: number;
+  max_cuotas_reprogramacion: number;
+  meta_gestiones: number;
+  meta_contactos: number;
+  meta_compromisos: number;
+  meta_monto_compromisos: number;
+  meta_monto_pagos: number;
+}
 
 export interface FichaPersona {
   tipodocumento: string | null;
@@ -985,17 +1027,36 @@ export interface FichaPersona {
   sueldo: string | null;
 }
 
+/** Un dato personal configurado en la plantilla, ya con su valor. */
+export interface FichaDatoPersonal {
+  grupo: string;
+  etiqueta: string;
+  campo: string;
+  valor: unknown;
+}
+
+/** Columna que la plantilla manda mostrar en Cuentas o Campanas. */
+export interface FichaColumna {
+  campo: string;
+  etiqueta: string;
+  tipodato: string | null;
+}
+
 export interface FichaCuentaResumen {
   idcuenta: string;
   cuenta: string;
   producto: string | null;
+  subproducto: string | null;
   moneda: string | null;
   deudatotal: string | null;
   diasmora: number | null;
   fechacastigo: string | null;
   interes: string | null;
+  cancelaciondeuda: string | null;
   fecha_ultimo_pago: string | null;
   monto_ultimo_pago: string | null;
+  idacuerdo_vigente: string | null;
+  datos: Record<string, unknown> | null;
 }
 
 export interface FichaCampana {
@@ -1006,28 +1067,48 @@ export interface FichaCampana {
   detalle: string | null;
   fecha_inicio: string | null;
   fecha_fin: string | null;
+  datos: Record<string, unknown> | null;
 }
 
 export interface FichaAcuerdoVigente {
   idacuerdo: string;
   tipo: 'pre-acuerdo' | 'acuerdo';
+  idcuenta: string;
   cuenta: string;
+  telefono: string | null;
+  moneda: string | null;
   montonegociado: string;
   cantidadcuotas: number;
   fechacompromiso: string | null;
-  estadoacuerdo: string;
+  estadoacuerdo: EstadoAcuerdo;
   fechacreacion: string;
+  idtipificacion: string;
   tipificacion: string | null;
-  cuotas_pagadas: string;
-  cuotas_vencidas: string;
+  tipo_tipificacion: string;
+  cuotas_total: number;
+  cuotas_pagadas: number;
+  cuotas_vencidas: number;
   proxima_cuota: string | null;
+  monto_pagado: string;
 }
 
 export interface FichaPago {
   idpago: string;
   cuenta: string | null;
+  producto: string | null;
   fechapago: string | null;
+  moneda: string | null;
   montopago: string | null;
+}
+
+export interface FichaCancelacion {
+  idcuenta: string;
+  cuenta: string;
+  producto: string | null;
+  moneda: string | null;
+  deudatotal: string | null;
+  motivo: string;
+  fecha: string;
 }
 
 export interface FichaRetiro {
@@ -1040,24 +1121,32 @@ export interface FichaRetiro {
 
 export interface FichaHistorialAcuerdo {
   idacuerdo: string;
+  idcuenta: string;
   cuenta: string;
   tipo: 'pre-acuerdo' | 'acuerdo';
   telefono: string | null;
   montonegociado: string;
   cantidadcuotas: number;
   fechacreacion: string;
-  estadoacuerdo: string;
+  estadoacuerdo: EstadoAcuerdo;
+  estado_vigente_previo: EstadoAcuerdo | null;
   tipificacion: string | null;
+  tipo_tipificacion: string;
   agente: string;
 }
 
 export interface Ficha {
   cuenta: CuentaGestion;
+  config: ConfigProducto;
   persona: FichaPersona | null;
+  datosPersonales: FichaDatoPersonal[];
+  columnasCuenta: FichaColumna[];
+  columnasCampana: FichaColumna[];
   cuentasDelDeudor: FichaCuentaResumen[];
   campanas: FichaCampana[];
   acuerdosVigentes: FichaAcuerdoVigente[];
   pagos: FichaPago[];
+  cancelaciones: FichaCancelacion[];
   retiros: FichaRetiro[];
   historialAcuerdos: FichaHistorialAcuerdo[];
 }
@@ -1067,15 +1156,59 @@ export async function getFicha(idcuenta: string) {
   return apiFetch<Ficha>(`/ficha/${idcuenta}`);
 }
 
+export interface TipificacionFicha {
+  idtipificacion: string;
+  codtipotipificacion: 'CD' | 'CI' | 'NC' | 'PP' | 'CV' | 'PA' | 'PG' | string;
+  idtipotipificacion: string;
+  tipo: string;
+  idcanalcomunicacion: string;
+  canal: string;
+  codaccion: string | null;
+  accion: string | null;
+  codresultado: string | null;
+  resultado: string | null;
+  peso: number;
+  destacado: boolean;
+  mostrarvinculo: boolean;
+  tienerazonnopago: boolean;
+  maxcuotas: number | null;
+  permite_adjunto: boolean;
+  adjunto_obligatorio: boolean;
+  razones: { id: string; nombre: string }[];
+  vinculos: { id: string; nombre: string }[];
+}
+
+export interface CatalogosFicha {
+  tipificaciones: TipificacionFicha[];
+  porTipo: Record<string, TipificacionFicha[]>;
+  config: ConfigProducto;
+}
+
+/** Tipificaciones que el agente puede usar en esta cuenta, con sus reglas. */
+export async function getCatalogosFicha(idcuenta: string) {
+  return apiFetch<CatalogosFicha>(`/ficha/${idcuenta}/catalogos`);
+}
+
 export interface BloqueoFicha {
   propio: boolean;
   token: string;
   expira_en: string;
 }
 
+export interface FichaAbierta {
+  idcuenta: string;
+  cuenta: string;
+  identificacion: string;
+  nombrecompleto: string | null;
+  producto: string | null;
+  fechacreacion: string;
+  expira_en: string;
+}
+
 /**
- * Toma el bloqueo exclusivo de la ficha. Lanza ApiError con status 409 si
- * otro agente la tiene abierta; `detalle` trae quien y hasta cuando.
+ * Toma el bloqueo exclusivo de la ficha. Lanza ApiError 409 si otro agente la
+ * tiene abierta, o si el usuario ya alcanzo su maximo de fichas abiertas
+ * (`detalle.motivo === 'limite_fichas'`, con la lista en `detalle.abiertas`).
  */
 export async function bloquearFicha(idcuenta: string) {
   return apiPost<BloqueoFicha>(`/ficha/${idcuenta}/bloqueo`, {});
@@ -1089,7 +1222,22 @@ export async function liberarBloqueoFicha(idcuenta: string) {
   return apiDelete<{ success: boolean }>(`/ficha/${idcuenta}/bloqueo`);
 }
 
+/** Libera la ficha aunque la pestana se este cerrando (keepalive). */
+export function liberarBloqueoFichaAlSalir(idcuenta: string) {
+  fetch(`${API_BASE}/ficha/${idcuenta}/bloqueo`, {
+    method: 'DELETE',
+    credentials: 'include',
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+export async function getFichasAbiertas() {
+  return apiFetch<FichaAbierta[]>('/fichas-abiertas');
+}
+
 // ---------- Gestiones ----------
+
+export type TipoRegistroGestion = 'gestion' | 'pago' | 'reprogramacion' | 'cambio_estado' | 'acuerdo';
 
 export interface Gestion {
   idgestion: string;
@@ -1111,8 +1259,11 @@ export interface Gestion {
   idrazonnopago: string | null;
   idacuerdo: string | null;
   idusuario: string;
+  tipo_registro: TipoRegistroGestion;
   nombrecompleto: string | null;
   producto: string;
+  /** Base de la cuenta gestionada. */
+  base: string | null;
   tipificacion: string | null;
   tipo_contacto: string;
   canal: string;
@@ -1152,26 +1303,73 @@ export async function getGestionesPorCuenta(
   );
 }
 
+/** Foto de la cuenta tomada al gestionar (trazabilidad de lo negociado). */
+export interface FotoGestion {
+  capturado_en: string;
+  cuenta: {
+    idcuenta: string;
+    cuenta: string;
+    identificacion: string;
+    nombrecompleto: string | null;
+    producto: string | null;
+    subproducto: string | null;
+    moneda: string | null;
+    deudatotal: string | number | null;
+    interes: string | number | null;
+    cancelaciondeuda: string | number | null;
+    diasmora: number | null;
+    fechacastigo: string | null;
+    fecha_ultimo_pago: string | null;
+    monto_ultimo_pago: string | number | null;
+  };
+  campanas: {
+    porcentaje: string | number | null;
+    montocampana: string | number | null;
+    detalle: string | null;
+    fecha_inicio: string | null;
+    fecha_fin: string | null;
+  }[];
+  acuerdo_vigente: {
+    idacuerdo: string;
+    tipo: string;
+    estado: string;
+    montonegociado: string | number;
+    cantidadcuotas: number;
+  } | null;
+}
+
+export interface DetalleGestion {
+  gestion: Gestion & { snapshot: FotoGestion | null };
+  actual: CuentaGestion;
+}
+
+export async function getDetalleGestion(idgestion: string) {
+  return apiFetch<DetalleGestion>(`/gestiones/detalle/${idgestion}`);
+}
+
 export interface NuevaGestion {
   idcuenta: string;
   idtipificacion: string;
+  telefono: string;
+  observacion: string;
   idtelefono?: string | null;
-  telefono?: string | null;
   origen_contacto?: 'Asignacion' | 'Search' | 'SBI' | null;
   idvinculo?: string | null;
   idrazonnopago?: string | null;
-  observacion?: string | null;
   idllamada?: string | null;
+  /** Agendamiento pendiente que esta gestion atiende. */
   idagenda?: string | null;
-  fechagestion?: string | null;
+  /** Agendamiento futuro que se crea junto con la gestion. */
+  agenda?: { fechaagenda: string; horaagenda: string; motivo: MotivoAgenda; observacion?: string } | null;
 }
 
 /**
- * Registra una gestion. El servidor resuelve producto, identificacion, tipo y
- * peso a partir de idcuenta e idtipificacion: no se envian desde el cliente.
+ * Registra una gestion. El servidor valida telefono (9 digitos), comentario,
+ * razon de no pago y relacionado segun la tipificacion, y guarda la foto de
+ * la cuenta para trazabilidad.
  */
 export async function createGestion(data: NuevaGestion) {
-  return apiPost<Gestion>('/gestiones', data);
+  return apiPost<Gestion & { agenda: Agendamiento | null }>('/gestiones', data);
 }
 
 export interface TelefonoResumen {
@@ -1210,7 +1408,13 @@ export type EstadoAcuerdo =
   | 'No Aprobado'
   | 'Cumplido'
   | 'Incumplido'
+  | 'Cancelado'
   | 'Eliminado';
+
+/** Estados en que un acuerdo sigue vigente (admite pagos y cambios). */
+export const ESTADOS_VIGENTES: EstadoAcuerdo[] = [
+  'Creado', 'Aprobado', 'Aprobado por Excepcion', 'Aprobado Interno',
+];
 
 export interface Acuerdo {
   idacuerdo: string;
@@ -1228,6 +1432,7 @@ export interface Acuerdo {
   cantidadcuotas: number;
   fechacompromiso: string | null;
   estadoacuerdo: EstadoAcuerdo;
+  estado_vigente_previo?: EstadoAcuerdo | null;
   comentario: string | null;
   idusuario: string;
   fechacreacion: string;
@@ -1235,7 +1440,11 @@ export interface Acuerdo {
   producto: string;
   tipificacion: string | null;
   tipo_contacto: string;
+  codtipotipificacion?: string;
   agente: string;
+  monto_pagado?: string;
+  cuotas_pagadas?: number;
+  proxima_cuota?: string | null;
 }
 
 export type EstadoCuota =
@@ -1248,15 +1457,19 @@ export type EstadoCuota =
 
 export interface DetallePago {
   nro: number;
-  fechaPago: string;
+  fechapago: string;
   monto: string;
+  codigooperacion: string | null;
+  comentario: string | null;
+  usuario: string | null;
+  fechacreacion: string;
 }
 
 export interface AcuerdoCuota {
   idcuota: string;
-  idacuerdo: string;
   nrocuota: string;
   orden: number;
+  suborden: number;
   montocuota: string;
   fechacompromiso: string;
   montopagado: string;
@@ -1264,12 +1477,12 @@ export interface AcuerdoCuota {
   estadocuota: EstadoCuota;
   numeroreprogramacion: number;
   idcuotaorigen: string | null;
-  historial_pagos: DetallePago[];
+  pagos: DetallePago[];
 }
 
 export interface AcuerdoAdjunto {
   idadjunto: string;
-  tipodocumento: 'Correo' | 'Documento' | 'Chat-WhatsApp';
+  tipodocumento: TipoDocumentoAdjunto;
   nombrearchivo: string;
   tipomime: string | null;
   tamanobytes: number | null;
@@ -1284,11 +1497,32 @@ export interface AcuerdoHistorial {
   usuario: string;
 }
 
+export interface EstadoSiguiente {
+  estado: EstadoAcuerdo;
+  requiere_adjunto: boolean;
+  convierte_acuerdo: boolean;
+}
+
 export interface AcuerdoDetalle {
   acuerdo: Acuerdo;
   cuotas: AcuerdoCuota[];
   adjuntos: AcuerdoAdjunto[];
   historial: AcuerdoHistorial[];
+  reglas: {
+    max_cuotas_reprogramacion: number;
+    max_reprogramaciones: number;
+    permite_adjunto: boolean;
+    todas_pagadas: boolean;
+    vigente: boolean;
+  };
+  permisos: {
+    registrar_pago: boolean;
+    reprogramar: boolean;
+    editar_cuotas: boolean;
+    cambiar_estado: boolean;
+    reactivar: boolean;
+  };
+  estadosSiguientes: EstadoSiguiente[];
 }
 
 export interface FiltrosAcuerdos {
@@ -1317,44 +1551,88 @@ export async function getAcuerdo(idacuerdo: string) {
   return apiFetch<AcuerdoDetalle>(`/acuerdos/${idacuerdo}`);
 }
 
+export type TipoDocumentoAdjunto = 'Correo' | 'Documento' | 'Chat-WhatsApp';
+
+/** Archivo listo para enviar al API (contenido en base64). */
+export interface AdjuntoNuevo {
+  tipodocumento: TipoDocumentoAdjunto;
+  nombrearchivo: string;
+  tipomime: string;
+  contenido: string;
+}
+
+/** Lee un File del navegador como AdjuntoNuevo. */
+export function leerAdjunto(archivo: File, tipodocumento: TipoDocumentoAdjunto): Promise<AdjuntoNuevo> {
+  return new Promise((resolve, reject) => {
+    const lector = new FileReader();
+    lector.onload = () =>
+      resolve({
+        tipodocumento,
+        nombrearchivo: archivo.name,
+        tipomime: archivo.type || 'application/octet-stream',
+        contenido: String(lector.result).replace(/^data:[^,]*,/, ''),
+      });
+    lector.onerror = () => reject(lector.error ?? new Error('No se pudo leer el archivo'));
+    lector.readAsDataURL(archivo);
+  });
+}
+
+export function urlAdjunto(idadjunto: string) {
+  return `${API_BASE}/acuerdos/adjuntos/${idadjunto}`;
+}
+
+export async function subirAdjuntosAcuerdo(idacuerdo: string, adjuntos: AdjuntoNuevo[]) {
+  return apiPost<AcuerdoAdjunto[]>(`/acuerdos/${idacuerdo}/adjuntos`, { adjuntos });
+}
+
 export interface NuevoAcuerdo {
   idcuenta: string;
   idtipificacion: string;
+  telefono: string;
   montonegociado: number;
-  cuotas: { nrocuota: string; montocuota: number; fechacompromiso: string }[];
-  tipo?: 'pre-acuerdo' | 'acuerdo';
-  telefono?: string | null;
+  comentario: string;
+  cuotas: { montocuota: number; fechacompromiso: string }[];
   fechacompromiso?: string | null;
-  estadoacuerdo?: EstadoAcuerdo;
-  comentario?: string | null;
-  idgestion?: string | null;
-  fechagestion?: string | null;
+  adjuntos?: AdjuntoNuevo[];
 }
 
 /**
- * Crea el acuerdo y sus cuotas en una transaccion. El servidor valida que la
- * suma de las cuotas cuadre con el monto negociado y que se respeten el
- * maximo de cuotas y los limites de monto de tipificacion_config.
+ * Crea el acuerdo (siempre como pre-acuerdo en estado Creado) con sus cuotas.
+ * El servidor numera las cuotas (promesa 1..N, convenio CI, 1.., CB), valida
+ * que sumen el monto negociado y que la cuenta no tenga otro acuerdo vigente.
  */
 export async function createAcuerdo(data: NuevoAcuerdo) {
   return apiPost<Acuerdo>('/acuerdos', data);
 }
 
-/**
- * Cambia el estado del acuerdo. Si la tipificacion tiene ciclo configurado,
- * el servidor rechaza (403) las transiciones que el perfil no puede hacer.
- */
+/** Cambia el estado. El comentario es obligatorio; algunos estados piden adjunto. */
 export async function updateEstadoAcuerdo(
   idacuerdo: string,
   estadoacuerdo: EstadoAcuerdo,
-  comentario?: string
+  comentario: string,
+  adjuntos?: AdjuntoNuevo[]
 ) {
-  return apiPut<Acuerdo>(`/acuerdos/${idacuerdo}/estado`, { estadoacuerdo, comentario });
+  return apiPut<Acuerdo>(`/acuerdos/${idacuerdo}/estado`, { estadoacuerdo, comentario, adjuntos });
+}
+
+/** Devuelve un acuerdo cerrado a su ultimo estado vigente. */
+export async function reactivarAcuerdo(idacuerdo: string, comentario: string) {
+  return apiPost<Acuerdo>(`/acuerdos/${idacuerdo}/reactivar`, { comentario });
+}
+
+/** Edita montos y fechas de las cuotas de un pre-acuerdo. */
+export async function editarCuotasPreAcuerdo(
+  idacuerdo: string,
+  cuotas: { idcuota: string; montocuota: number; fechacompromiso: string }[],
+  comentario: string
+) {
+  return apiPut<{ success: boolean }>(`/acuerdos/${idacuerdo}/cuotas`, { cuotas, comentario });
 }
 
 // ---------- Cuotas ----------
 
-export interface Cuota extends AcuerdoCuota {
+export interface Cuota extends Omit<AcuerdoCuota, 'pagos' | 'idcuotaorigen'> {
+  idacuerdo: string;
   idcuenta: string;
   idproducto: string;
   identificacion: string;
@@ -1365,10 +1643,13 @@ export interface Cuota extends AcuerdoCuota {
   montonegociado: string;
   cantidadcuotas: number;
   fechacreacion: string;
+  tipo: 'pre-acuerdo' | 'acuerdo';
+  estadoacuerdo: EstadoAcuerdo;
   producto: string;
   tipificacion: string | null;
   tipo_contacto: string;
   agente: string;
+  telefono: string | null;
 }
 
 export interface FiltrosCuotas {
@@ -1378,8 +1659,11 @@ export interface FiltrosCuotas {
   nombre?: string;
   estadocuota?: string;
   idacuerdo?: string;
+  tipo?: 'pre-acuerdo' | 'acuerdo';
   desde?: string;
   hasta?: string;
+  creado_desde?: string;
+  creado_hasta?: string;
   limit?: number;
   cursor?: string | null;
 }
@@ -1388,23 +1672,31 @@ export async function getCuotas(filtros: FiltrosCuotas) {
   return apiFetch<Pagina<Cuota>>(`/cuotas${qs(filtros as Record<string, ValorFiltro>)}`);
 }
 
-/** Solo se puede pagar si todas las cuotas anteriores estan saldadas. */
+/**
+ * Registra un pago. Las cuotas se pagan en orden, sin exceder el saldo, con
+ * fecha no futura y comentario obligatorio. Solo en acuerdos (no pre-acuerdos).
+ */
 export async function registrarPagoCuota(
   idcuota: string,
-  data: { monto: number; fechapago?: string; idpago?: string }
+  data: { monto: number; fechapago: string; comentario: string; codigooperacion?: string }
 ) {
-  return apiPost<{ idcuotapago: string; nro: number; monto: string; fechapago: string }>(
+  return apiPost<{ idcuotapago: string; nro: number; monto: string; fechapago: string; todas_pagadas: boolean }>(
     `/cuotas/${idcuota}/pagos`,
     data
   );
 }
 
-/** Maximo dos reprogramaciones por cuota. */
+/**
+ * Parte una cuota sin pagos en varias (hasta max_cuotas_reprogramacion del
+ * producto) que sumen su monto, con fechas desde hoy y no posteriores a la
+ * siguiente cuota. Maximo dos reprogramaciones por cuota.
+ */
 export async function reprogramarCuota(
   idcuota: string,
-  data: { montocuota: number; fechacompromiso: string }
+  partes: { montocuota: number; fechacompromiso: string }[],
+  comentario: string
 ) {
-  return apiPost<AcuerdoCuota>(`/cuotas/${idcuota}/reprogramar`, data);
+  return apiPost<AcuerdoCuota[]>(`/cuotas/${idcuota}/reprogramar`, { partes, comentario });
 }
 
 // ---------- Agenda ----------
@@ -1528,10 +1820,14 @@ export interface ResumenDashboard {
   }[];
   cartera: {
     cuentas: number;
+    clientes: number;
     deuda_total: string;
+    monedas: string[];
     con_acuerdo: number;
     sin_gestionar: number;
   };
+  /** Recuperado del mes en curso y del mismo tramo del mes anterior. */
+  recupero: { mes_actual: number; mes_anterior: number };
 }
 
 export async function getResumenDashboard(filtros: {
@@ -1557,6 +1853,8 @@ export interface TipificacionConfig {
   montomax_comparador: string | null;
   montomax_campo: string | null;
   montomax_porcentaje: string | null;
+  permite_adjunto: boolean;
+  adjunto_obligatorio: boolean;
 }
 
 export async function getTipificacionConfig(idtipificacion: string) {
@@ -1577,6 +1875,8 @@ export interface AcuerdoCiclo {
   estadosiguiente: string;
   tipousuario: string;
   estado: string;
+  requiere_adjunto: boolean;
+  convierte_acuerdo: boolean;
 }
 
 export async function getAcuerdoCiclos(idtipificacion: string) {
@@ -1589,6 +1889,8 @@ export async function saveAcuerdoCiclo(data: {
   estadosiguiente: string;
   tipousuario: string;
   estado?: string;
+  requiere_adjunto?: boolean;
+  convierte_acuerdo?: boolean;
 }) {
   return apiPost<AcuerdoCiclo>('/acuerdo-ciclo', data);
 }
@@ -1605,4 +1907,626 @@ export async function sincronizarCargue(idcargue: number) {
     `/cargues/${idcargue}/sincronizar`,
     {}
   );
+}
+/** GET /api/cuentas: busqueda de la pantalla Clientes (una fila por cuenta). */
+export async function buscarCuentas(filtros: FiltrosCuentas) {
+  return getCuentas(filtros);
+}
+
+// ---------- Configuracion operativa del producto ----------
+
+export interface ProductoConfigValores {
+  tiempo_gestion_seg: number;
+  alerta_seg: number;
+  max_fichas_abiertas: number;
+  max_cuotas_reprogramacion: number;
+  meta_gestiones: number;
+  meta_contactos: number;
+  meta_compromisos: number;
+  meta_monto_compromisos: number | string;
+  meta_monto_pagos: number | string;
+}
+
+export interface ProductoConfigTipo {
+  idtipotipificacion: string;
+  codtipotipificacion: string;
+  nombre: string;
+  habilitado: boolean;
+  mostrarficha: boolean;
+}
+
+export type PermisoProducto = 'editar_preacuerdo' | 'cambiar_estado_acuerdo' | 'reactivar_acuerdo';
+
+export interface ProductoConfigPermiso {
+  idpermiso?: number;
+  permiso: PermisoProducto;
+  tipousuario: string | null;
+  idusuario: string | null;
+  usuario?: string | null;
+}
+
+export interface ProductoConfig {
+  config: ProductoConfigValores;
+  tipos: ProductoConfigTipo[];
+  permisos: ProductoConfigPermiso[];
+}
+
+export async function getProductoConfig(idproducto: string) {
+  return apiFetch<ProductoConfig>(`/productos/${idproducto}/config`);
+}
+
+export async function saveProductoConfig(
+  idproducto: string,
+  data: {
+    config?: Partial<ProductoConfigValores>;
+    tipos?: Pick<ProductoConfigTipo, 'idtipotipificacion' | 'habilitado' | 'mostrarficha'>[];
+    permisos?: Pick<ProductoConfigPermiso, 'permiso' | 'tipousuario' | 'idusuario'>[];
+  }
+) {
+  return apiPut<{ success: boolean }>(`/productos/${idproducto}/config`, data);
+}
+
+// ---------- Indicadores (dashboard operativo) ----------
+
+export interface IndicadoresFiltros {
+  desde: string;
+  hasta: string;
+  idusuario?: string;
+  idproducto?: string;
+  idbase?: string;
+}
+
+export interface IndicadorComparativo {
+  idusuario: string;
+  agente: string;
+  q_gest: number;
+  q_cef: number;
+  q_tre: number;
+  q_noc: number;
+  pct_cef: number;
+  q_pdp: number;
+  monto_pdp: number;
+  q_pago: number;
+  monto_pago: number;
+}
+
+export interface IndicadorMetas {
+  gestiones: number;
+  cef: number;
+  compromisos: number;
+  monto_compromisos: number;
+  monto_pagos: number;
+}
+
+export interface Indicadores {
+  periodo: { desde: string; hasta: string };
+  kpis: {
+    clientes_gestionados: number;
+    gestiones: number;
+    contacto_directo: number;
+    cef: number;
+    compromisos: number;
+    monto_compromisos: number;
+    pagos_confirmados: number;
+    monto_pagos_confirmados: number;
+    monto_recaudo: number;
+  };
+  contactabilidad: { cef: number; tre: number; noc: number; total: number };
+  pdpPorDia: { dia: string; pagado: number; sin_pagar: number }[];
+  rendimientoPorDia: { dia: string; gestiones: number; cef: number; compromisos: number }[];
+  comparativo: IndicadorComparativo[];
+  metas: { dias: number; agentes: number; meta: IndicadorMetas; real: IndicadorMetas };
+}
+
+export interface IndicadoresHora {
+  dia: string;
+  rendimiento: { hora: number; gestiones: number; cef: number; compromisos: number }[];
+  pdp: { hora: number; pagado: number; sin_pagar: number }[];
+}
+
+export async function getIndicadores(filtros: IndicadoresFiltros) {
+  return apiFetch<Indicadores>(`/indicadores${qs(filtros as unknown as Record<string, ValorFiltro>)}`);
+}
+
+export async function getIndicadoresHora(filtros: Omit<IndicadoresFiltros, 'desde' | 'hasta'> & { dia: string }) {
+  return apiFetch<IndicadoresHora>(`/indicadores/hora${qs(filtros as unknown as Record<string, ValorFiltro>)}`);
+}
+
+// ---------- Resultados por base ----------
+
+export interface ResultadoFila {
+  grupo: string;
+  cuentas?: number;
+  clientes: number;
+  deuda?: number;
+  gestionadas: number;
+  sin_gestion?: number;
+  gestiones: number;
+  contactadas: number;
+  con_tercero: number;
+  no_contactadas: number;
+  con_acuerdo_vigente?: number;
+  compromisos: number;
+  monto_compromisos: number;
+  monto_pagos: number;
+  monto_recaudo?: number;
+}
+
+export interface Resultados {
+  base: { idbase: string; nombre: string; idproducto: string; producto: string; fechacreacion: string; estado: string };
+  agrupar: 'segmento' | 'agente';
+  filas: ResultadoFila[];
+  actualizado: string;
+}
+
+export async function getResultados(idbase: string, agrupar: 'segmento' | 'agente') {
+  return apiFetch<Resultados>(`/resultados${qs({ idbase, agrupar })}`);
+}
+
+// ---------- Segmentos ----------
+
+export interface Segmento {
+  idsegmento: string;
+  nombre: string;
+  descripcion: string | null;
+  estado: string;
+  fechacreacion: string;
+  idproducto: string | null;
+  idbase: string | null;
+  producto: string | null;
+  base: string | null;
+  usuarios: number;
+  identificaciones: number;
+}
+
+/** Catalogo de segmentos; cada segmento pertenece a un producto y una base. */
+export async function getSegmentos(todos = false, filtro: { idproducto?: string; idbase?: string } = {}) {
+  const p = new URLSearchParams();
+  if (todos) p.set('estado', 'todos');
+  if (filtro.idproducto) p.set('idproducto', filtro.idproducto);
+  if (filtro.idbase) p.set('idbase', filtro.idbase);
+  const qs = p.toString();
+  return apiFetch<Segmento[]>(`/segmentos${qs ? `?${qs}` : ''}`);
+}
+
+export async function createSegmento(data: { nombre: string; descripcion?: string; idproducto: string; idbase: string }) {
+  return apiPost<Segmento>('/segmentos', data);
+}
+
+export async function updateSegmento(id: string, data: { nombre?: string; descripcion?: string; estado?: string }) {
+  return apiPut<Segmento>(`/segmentos/${id}`, data);
+}
+
+export interface CarteraSegmentoResumen {
+  base: { idbase: string; nombre: string; idproducto: string; identificaciones: number };
+  segmentadas: number;
+  porSegmento: { idsegmento: string; nombre: string; identificaciones: number }[];
+  lotes: { lote: string; fecha: string; usuario: string; filas: number; vigentes: number }[];
+}
+
+export interface CarteraSegmentoFila {
+  idcarterasegmento: string;
+  identificacion: string;
+  idsegmento: string;
+  segmento: string;
+  fechacreacion: string;
+  usuario: string;
+  nombrecompleto: string | null;
+}
+
+export interface CarteraSegmentoCarga {
+  lote: string | null;
+  cargadas: number;
+  noEncontradas: number;
+  ejemplosNoEncontradas: string[];
+  segmentosCreados: string[];
+  errores: string[];
+}
+
+export async function getCarteraSegmentoResumen(idbase: string) {
+  return apiFetch<CarteraSegmentoResumen>(`/cartera-segmento/resumen${qs({ idbase })}`);
+}
+
+export async function getCarteraSegmento(filtros: { idbase: string; idsegmento?: string; identificacion?: string; limit?: number; cursor?: string | null }) {
+  return apiFetch<Pagina<CarteraSegmentoFila>>(`/cartera-segmento${qs(filtros as Record<string, ValorFiltro>)}`);
+}
+
+export async function cargarCarteraSegmento(data: {
+  idbase: string;
+  crearSegmentos: boolean;
+  filas: { identificacion: string; segmento: string }[];
+}) {
+  return apiPost<CarteraSegmentoCarga>('/cartera-segmento/cargar', data);
+}
+
+export async function revertirLoteSegmento(lote: string) {
+  return apiDelete<{ success: boolean; revertidas: number }>(`/cartera-segmento/lote/${lote}`);
+}
+
+export async function quitarCarteraSegmento(id: string) {
+  return apiDelete<{ success: boolean }>(`/cartera-segmento/${id}`);
+}
+
+/** Rol que desempena el usuario en el segmento asignado. */
+export type RolSegmento = 'Asesor' | 'Apoyo' | 'Supervisor' | 'Jefatura';
+/** Roles que puede tener en el segmento cada tipo de usuario. */
+export const ROLES_SEGMENTO_POR_TIPO: Record<string, RolSegmento[]> = {
+  Asesor: ['Asesor', 'Apoyo'],
+  Supervisor: ['Supervisor', 'Jefatura'],
+};
+
+export interface UsuarioSegmento {
+  idusuario: string;
+  username: string;
+  nombre_completo: string;
+  tipo_usuario: string;
+  estado: string;
+  idsegmento: string | null;
+  segmento: string | null;
+  segmento_idbase: string | null;
+  segmento_base: string | null;
+  rolsegmento: RolSegmento | null;
+  fechainicio: string | null;
+  motivo: string | null;
+  cambios: number;
+}
+
+export interface UsuarioSegmentoHistorial {
+  idusuariosegmento: string;
+  idsegmento: string;
+  segmento: string;
+  segmento_base: string | null;
+  rolsegmento: RolSegmento;
+  motivofin: 'cambio' | 'retirado' | 'base_inactiva' | null;
+  estadobase: string | null;
+  fechainicio: string;
+  fechafin: string | null;
+  vigente: boolean;
+  motivo: string | null;
+  asignadopor: string;
+}
+
+export async function getUsuariosSegmento() {
+  return apiFetch<UsuarioSegmento[]>('/usuario-segmento');
+}
+
+export async function getHistorialSegmentoUsuario(idusuario: string) {
+  return apiFetch<UsuarioSegmentoHistorial[]>(`/usuario-segmento/${idusuario}/historial`);
+}
+
+export async function asignarSegmentoUsuario(idusuario: string, data: { idsegmento: string | null; rolsegmento: RolSegmento | null; motivo: string }) {
+  return apiPut<{ success: boolean }>(`/usuario-segmento/${idusuario}`, data);
+}
+
+// ---------- Tareas ----------
+
+export interface Tarea {
+  idtarea: string;
+  idproducto: string;
+  producto: string;
+  idbase: string;
+  base: string;
+  nombre: string;
+  descripcion: string | null;
+  fechainicio: string;
+  fechafin: string;
+  estado: string;
+  fechacreacion: string;
+  creadopor: string;
+  situacion: 'Programada' | 'En curso' | 'Finalizada' | 'Anulada';
+  identificaciones: number;
+  gestionadas: number;
+  usuarios: { id: string; nombre: string }[];
+}
+
+export interface TareaDetalleFila {
+  identificacion: string;
+  idcuenta: string | null;
+  nombrecompleto: string | null;
+  cuentas: number | null;
+  deudatotal: string | null;
+  ultima_gestion: string | null;
+  ultima_tipificacion: string | null;
+  gestionado_por: string | null;
+  gestiones: number;
+}
+
+export interface TareaGestion {
+  idgestion: string;
+  fechagestion: string;
+  cuenta: string | null;
+  telefono: string | null;
+  codtipotipificacion: string | null;
+  observacion: string | null;
+  tipo_registro: string;
+  tipificacion: string;
+  tipo_contacto: string;
+  canal: string;
+  razon_nopago: string | null;
+  agente: string;
+  monto_acuerdo: string | null;
+  cuotas: number | null;
+}
+
+/** Gestiones de una identificacion dentro de la ventana de la tarea. */
+export async function getGestionesTarea(idtarea: string, identificacion: string) {
+  return apiFetch<TareaGestion[]>(`/tareas/${idtarea}/gestiones/${encodeURIComponent(identificacion)}`);
+}
+
+/** Indicadores de gestion de una tarea (totales y por usuario). */
+export interface TareaIndicadoresFila {
+  gestiones: number;
+  clientes: number;
+  cd: number;
+  ci: number;
+  nc: number;
+  promesas: number;
+  monto_promesas: number;
+  convenios: number;
+  monto_convenios: number;
+  /** Preacuerdos (PA) y pagos (PG): con CD, CI, NC, PP y CV suman las gestiones. */
+  pa: number;
+  pg: number;
+  cef: number;
+}
+
+export interface TareaIndicadoresUsuario extends TareaIndicadoresFila {
+  idusuario: string;
+  nombre: string;
+  tipo_usuario: string | null;
+  asignado: boolean;
+  ultima_gestion: string | null;
+}
+
+export interface TareaIndicadores {
+  tarea: Tarea;
+  total: TareaIndicadoresFila & { identificaciones: number };
+  usuarios: TareaIndicadoresUsuario[];
+}
+
+export async function getIndicadoresTarea(idtarea: string) {
+  return apiFetch<TareaIndicadores>(`/tareas/${idtarea}/indicadores`);
+}
+
+export interface TareaCarga {
+  agregadas: number;
+  repetidas?: number;
+  noEncontradas: number;
+  ejemplosNoEncontradas: string[];
+}
+
+export async function getTareas(filtros: { idproducto?: string; idbase?: string; anuladas?: boolean } = {}) {
+  return apiFetch<Tarea[]>(
+    `/tareas${qs({ idproducto: filtros.idproducto, idbase: filtros.idbase, anuladas: filtros.anuladas ? '1' : undefined })}`
+  );
+}
+
+/** Tareas activas asignadas al usuario (modulo Tareas, ejecucion). */
+export async function getMisTareas() {
+  return apiFetch<(Tarea & { mis_gestionadas: number })[]>('/tareas?mias=1');
+}
+
+/** Avance de una tarea para quien la gestiona. */
+export interface TareaProgreso {
+  idtarea: string;
+  nombre: string;
+  fechainicio: string;
+  fechafin: string;
+  total: number;
+  gestionadas: number;
+  /** Clientes que otros usuarios de la tarea tienen abiertos ahora. */
+  en_gestion: number;
+  pendientes: number;
+  situacion?: string;
+}
+
+export type TareaSiguiente =
+  | { fin: false; identificacion: string; idcuenta: string; nombrecompleto: string | null; progreso: TareaProgreso }
+  | { fin: true; motivo: MotivoFinTarea; mensaje: string; progreso?: TareaProgreso };
+
+/** Por que /siguiente no entrega cliente. */
+export type MotivoFinTarea = 'tiempo_terminado' | 'anulada' | 'no_inicia' | 'sin_pendientes' | 'en_gestion_por_otros';
+
+/**
+ * Pide el siguiente cliente pendiente de la tarea y abre su Ficha a nombre del
+ * usuario. `actual` es la cuenta recien gestionada, cuya Ficha se libera.
+ */
+export async function siguienteClienteTarea(idtarea: string, actual?: string | null) {
+  return apiPost<TareaSiguiente>(`/tareas/${idtarea}/siguiente`, { actual: actual ?? null });
+}
+
+/** Texto para el usuario cuando la tarea ya no entrega clientes. */
+export function mensajeFinTarea(r: { motivo: MotivoFinTarea; mensaje: string }) {
+  switch (r.motivo) {
+    case 'tiempo_terminado': return 'La tarea fue deshabilitada porque su tiempo asignado terminó.';
+    case 'anulada': return 'La tarea fue anulada.';
+    case 'no_inicia': return 'La tarea aún no inicia.';
+    case 'sin_pendientes': return 'La tarea no tiene clientes pendientes.';
+    default: return r.mensaje.endsWith('.') ? r.mensaje : `${r.mensaje}.`;
+  }
+}
+
+export async function getProgresoTarea(idtarea: string) {
+  return apiFetch<TareaProgreso>(`/tareas/${idtarea}/progreso`);
+}
+
+export async function getTarea(idtarea: string) {
+  return apiFetch<{ tarea: Tarea; detalle: TareaDetalleFila[] }>(`/tareas/${idtarea}`);
+}
+
+export async function createTarea(data: {
+  idproducto: string;
+  idbase: string;
+  nombre: string;
+  descripcion?: string;
+  fechainicio: string;
+  fechafin: string;
+  usuarios: string[];
+  identificaciones: string[];
+}) {
+  return apiPost<TareaCarga & { idtarea: string }>('/tareas', data);
+}
+
+export async function updateTarea(
+  idtarea: string,
+  data: { nombre?: string; descripcion?: string; fechainicio?: string; fechafin?: string; usuarios?: string[]; estado?: string }
+) {
+  return apiPut<{ success: boolean }>(`/tareas/${idtarea}`, data);
+}
+
+export async function agregarIdentificacionesTarea(idtarea: string, identificaciones: string[]) {
+  return apiPost<TareaCarga>(`/tareas/${idtarea}/identificaciones`, { identificaciones });
+}
+
+export async function quitarIdentificacionTarea(idtarea: string, identificacion: string) {
+  return apiDelete<{ success: boolean }>(`/tareas/${idtarea}/identificaciones/${encodeURIComponent(identificacion)}`);
+}
+
+// =====================================================
+// REPORTES PERSONALIZADOS
+// =====================================================
+
+export type TipoParametroReporte =
+  | 'texto' | 'identificacion' | 'numero' | 'fecha' | 'rango_fecha' | 'producto' | 'usuario' | 'lista';
+
+export interface OpcionReporte {
+  valor: string;
+  etiqueta: string;
+}
+
+export interface ParametroReporte {
+  nombre: string;
+  etiqueta: string;
+  tipo: TipoParametroReporte;
+  obligatorio: boolean;
+  opciones: OpcionReporte[] | null;
+  valor_defecto: string | null;
+  orden?: number;
+}
+
+export interface ReporteResumen {
+  idreporte: string;
+  nombre: string;
+  descripcion: string | null;
+  tipo_origen: 'consulta' | 'funcion';
+  version: number;
+  limite_filas: number;
+  predeterminado: boolean;
+  solo_admin: boolean;
+  estado: 'activo' | 'inactivo';
+  fechacreacion: string;
+  fechamodificacion: string | null;
+  creado_por: string | null;
+  usuarios: number;
+  ultima_ejecucion: string | null;
+}
+
+export interface ReporteDetalle {
+  idreporte: string;
+  nombre: string;
+  descripcion: string | null;
+  tipo_origen: 'consulta' | 'funcion';
+  version: number;
+  limite_filas: number;
+  predeterminado: boolean;
+  solo_admin: boolean;
+  estado: 'activo' | 'inactivo';
+  parametros: ParametroReporte[];
+  opciones: { productos?: OpcionReporte[]; usuarios?: OpcionReporte[] };
+  /** Solo para administradores. */
+  sentencia?: string;
+  motivo?: string;
+  usuarios?: string[];
+}
+
+export interface VersionReporte {
+  version: number;
+  tipo_origen: 'consulta' | 'funcion';
+  sentencia: string;
+  parametros: ParametroReporte[];
+  motivo: string;
+  fechacreacion: string;
+  usuario: string;
+}
+
+export interface ResultadoReporte {
+  columnas: string[];
+  filas: (string | null)[][];
+  truncado: boolean;
+  duracion_ms: number;
+  limite: number;
+}
+
+export type ValorParametro = string | { desde?: string; hasta?: string };
+export type ValoresReporte = Record<string, ValorParametro>;
+
+export interface DefinicionReporte {
+  nombre: string;
+  descripcion: string;
+  tipo_origen: 'consulta' | 'funcion';
+  sentencia: string;
+  limite_filas: number;
+  parametros: ParametroReporte[];
+  usuarios: string[];
+  motivo?: string;
+  motivo_cambio?: string;
+}
+
+export async function getReportes() {
+  return apiFetch<ReporteResumen[]>('/reportes');
+}
+
+export async function getReporte(id: string) {
+  return apiFetch<ReporteDetalle>(`/reportes/${id}`);
+}
+
+export async function getVersionesReporte(id: string) {
+  return apiFetch<VersionReporte[]>(`/reportes/${id}/versiones`);
+}
+
+export async function createReporte(data: DefinicionReporte) {
+  return apiPost<{ idreporte: string }>('/reportes', data);
+}
+
+export async function updateReporte(id: string, data: DefinicionReporte) {
+  return apiPut<{ success: boolean; version: number; nuevaVersion: boolean }>(`/reportes/${id}`, data);
+}
+
+export async function setEstadoReporte(id: string, estado: 'activo' | 'inactivo') {
+  return apiPut<{ success: boolean }>(`/reportes/${id}/estado`, { estado });
+}
+
+export async function probarReporte(data: Omit<DefinicionReporte, 'usuarios'> & { idreporte?: string; valores: ValoresReporte }) {
+  return apiPost<ResultadoReporte>('/reportes/probar', data);
+}
+
+export async function vistaPreviaReporte(id: string, valores: ValoresReporte) {
+  return apiPost<ResultadoReporte>(`/reportes/${id}/vista-previa`, { valores });
+}
+
+/** Genera el CSV en el servidor y lo descarga. Devuelve cuantas filas trajo. */
+export async function exportarReporte(id: string, valores: ValoresReporte) {
+  const res = await fetch(`${API_BASE}/reportes/${id}/exportar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ valores }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new ApiError(res.status, err.error || `API error: ${res.status}`, err.detalle);
+  }
+  const blob = await res.blob();
+  const archivo = res.headers.get('X-Reporte-Archivo') || 'reporte.csv';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = archivo;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return {
+    archivo,
+    registros: Number(res.headers.get('X-Reporte-Registros') ?? 0),
+    truncado: res.headers.get('X-Reporte-Truncado') === '1',
+  };
 }

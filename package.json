@@ -13,6 +13,7 @@
     "seed": "node scripts/seed.mjs",
     "smoke": "bash scripts/smoke.sh",
     "flujo": "node scripts/flujo-agente.mjs",
+    "datos-prueba": "node scripts/datos-prueba.mjs",
     "carga": "node scripts/carga-200-agentes.mjs"
   },
   "dependencies": {
