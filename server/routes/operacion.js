@@ -40,7 +40,7 @@ router.get(
     w.agregarSi(req.query.identificacion, 'ag.identificacion = $#');
 
     // Un agente solo ve su propia agenda.
-    if (req.usuario.rol === 'Cobrador') {
+    if (req.usuario.rol === 'Asesor') {
       w.agregar('ag.idusuario = $#', req.usuario.id);
     } else {
       w.agregarSi(req.query.idusuario, 'ag.idusuario = $#');
@@ -244,7 +244,7 @@ router.get(
 
     const productos = comoArreglo(req.query.idproducto);
     if (productos) w.agregar('m.idproducto = ANY($#::uuid[])', productos);
-    if (req.usuario.rol === 'Cobrador') w.agregar('m.idusuario = $#', req.usuario.id);
+    if (req.usuario.rol === 'Asesor') w.agregar('m.idusuario = $#', req.usuario.id);
 
     const { sql, params } = w.construir();
 

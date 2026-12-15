@@ -10,12 +10,25 @@ import { UsersRound, Plus, Pencil, History, Power, PowerOff, Search } from 'luci
 import { toast } from '@/app/lib/mensajes';
 import {
   asignarSegmentoUsuario, createSegmento, getBasesByProducto, getHistorialSegmentoUsuario, getSegmentos, getUsuariosSegmento, updateSegmento,
-  type Base, type Segmento, type UsuarioSegmento, type UsuarioSegmentoHistorial,
+  ROLES_SEGMENTO_POR_TIPO, type Base, type RolSegmento, type Segmento, type UsuarioSegmento, type UsuarioSegmentoHistorial,
 } from '../../lib/db';
 import { useProductosActivos } from '../../lib/listados';
+import { IconoTipoUsuario } from '../ui/IconoTipoUsuario';
 import { formatearFechaHora, mensajeError } from '../../lib/formato';
 
 const SIN_SEGMENTO = '__ninguno__';
+const COLOR_ROL: Record<RolSegmento, string> = {
+  Asesor: 'bg-green-100 text-green-800',
+  Apoyo: 'bg-teal-100 text-teal-800',
+  Supervisor: 'bg-blue-100 text-blue-800',
+  Jefatura: 'bg-amber-100 text-amber-800',
+};
+const FIN = { cambio: 'Cambio de segmento', retirado: 'Retirado', base_inactiva: 'Base inactivada' } as const;
+const rolPorDefecto = (tipo: string): RolSegmento => (tipo === 'Supervisor' ? 'Supervisor' : 'Asesor');
+function EtiquetaRol({ rol }: { rol: RolSegmento | null }) {
+  if (!rol) return <span className="text-slate-400">-</span>;
+  return <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${COLOR_ROL[rol]}`}>{rol}</span>;
+}
 const TODOS = '__todos__';
 
 export function SegmentoUsuario() {
@@ -34,6 +47,7 @@ export function SegmentoUsuario() {
   const [asignando, setAsignando] = useState<UsuarioSegmento | null>(null);
   const [nuevoSegmento, setNuevoSegmento] = useState(SIN_SEGMENTO);
   const [motivo, setMotivo] = useState('');
+  const [rolSegmento, setRolSegmento] = useState<RolSegmento>('Asesor');
   // Historial
   const [historialDe, setHistorialDe] = useState<UsuarioSegmento | null>(null);
   const [historial, setHistorial] = useState<UsuarioSegmentoHistorial[]>([]);
@@ -118,18 +132,22 @@ export function SegmentoUsuario() {
       return;
     }
     setAsignando(u);
-    setNuevoSegmento(u.idsegmento ?? SIN_SEGMENTO);
+    // Solo se preselecciona el segmento actual si es de la base elegida.
+    setNuevoSegmento(u.idsegmento && segmentos.some((s) => s.idsegmento === u.idsegmento) ? u.idsegmento : '');
+    setRolSegmento(u.rolsegmento ?? rolPorDefecto(u.tipo_usuario));
     setMotivo('');
   };
 
   const asignar = async () => {
     if (!asignando) return;
+    if (!nuevoSegmento) return toast.warning('Seleccione el nuevo segmento o "Sin segmento" para retirarlo.', { titulo: 'Falta el segmento' });
     const destino = nuevoSegmento === SIN_SEGMENTO ? null : nuevoSegmento;
-    if (destino === asignando.idsegmento) return toast.error('El usuario ya está en ese segmento');
+    const rol = destino ? rolSegmento : null;
+    if (destino === asignando.idsegmento && rol === asignando.rolsegmento) return toast.error('El usuario ya está en ese segmento con ese rol');
     if (!motivo.trim()) return toast.error('Indique el motivo del cambio');
     setGuardando(true);
     try {
-      await asignarSegmentoUsuario(asignando.idusuario, { idsegmento: destino, motivo: motivo.trim() });
+      await asignarSegmentoUsuario(asignando.idusuario, { idsegmento: destino, rolsegmento: rol, motivo: motivo.trim() });
       toast.success(destino ? 'Segmento asignado' : 'Segmento retirado');
       setAsignando(null);
       await cargar();
@@ -149,7 +167,7 @@ export function SegmentoUsuario() {
           </div>
           <div>
             <CardTitle>Segmento por Usuario</CardTitle>
-            <CardDescription>Cada usuario pertenece a un solo segmento; todo cambio queda en su historial</CardDescription>
+            <CardDescription>Asesores y supervisores: un segmento por usuario, con el rol que desempeña en él; todo cambio queda en su historial</CardDescription>
           </div>
         </div>
       </CardHeader>
@@ -223,19 +241,20 @@ export function SegmentoUsuario() {
           <div className="max-h-[60vh] overflow-auto">
             <table className="w-full border-collapse">
               <thead className="sticky top-0"><tr className="bg-slate-200">
-                {['Usuario', 'Perfil', 'Segmento vigente', 'Desde', 'Motivo', 'Cambios', 'Acción'].map((h) => <th key={h} className="text-left px-2 py-1">{h}</th>)}
+                {['Usuario', 'Perfil', 'Segmento vigente', 'Rol en segmento', 'Desde', 'Motivo', 'Cambios', 'Acción'].map((h) => <th key={h} className="text-left px-2 py-1">{h}</th>)}
               </tr></thead>
               <tbody>
                 {usuariosFiltrados.map((u) => (
                   <tr key={u.idusuario} className="border-b border-slate-200 hover:bg-sky-50">
-                    <td className="px-2 py-1"><div className="font-medium">{u.nombre_completo}</div><div className="text-[10px] text-slate-400">{u.username}</div></td>
+                    <td className="px-2 py-1"><div className="flex items-center gap-2"><IconoTipoUsuario tipo={u.tipo_usuario} /><div><div className="font-medium">{u.nombre_completo}</div><div className="text-[10px] text-slate-400">{u.username}</div></div></div></td>
                     <td className="px-2 py-1">{u.tipo_usuario}</td>
                     <td className="px-2 py-1">{u.segmento ? <><span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">{u.segmento}</span>{u.segmento_base && <div className="text-[10px] text-slate-400 mt-0.5">{u.segmento_base}</div>}</> : <span className="text-slate-400">Sin segmento</span>}</td>
+                    <td className="px-2 py-1"><EtiquetaRol rol={u.rolsegmento} /></td>
                     <td className="px-2 py-1 whitespace-nowrap">{u.fechainicio ? formatearFechaHora(u.fechainicio) : '-'}</td>
                     <td className="px-2 py-1 max-w-40 truncate" title={u.motivo ?? ''}>{u.motivo ?? '-'}</td>
                     <td className="px-2 py-1 text-right">{u.cambios}</td>
                     <td className="px-2 py-1 whitespace-nowrap">
-                      <Button variant="ghost" size="icon" className="h-6 w-6" title="Cambiar segmento" onClick={() => abrirAsignacion(u)}><Pencil className="w-3.5 h-3.5 text-sky-600" /></Button>
+                      <Button variant="ghost" size="icon" className="h-6 w-6" title="Cambiar segmento o rol" onClick={() => abrirAsignacion(u)}><Pencil className="w-3.5 h-3.5 text-sky-600" /></Button>
                       <Button variant="ghost" size="icon" className="h-6 w-6" title="Historial" onClick={() => setHistorialDe(u)} disabled={u.cambios === 0}><History className="w-3.5 h-3.5 text-purple-600" /></Button>
                     </td>
                   </tr>
@@ -285,34 +304,82 @@ export function SegmentoUsuario() {
 
       {/* Asignar segmento */}
       <Dialog open={!!asignando} onOpenChange={(o) => { if (!o) setAsignando(null); }}>
-        <DialogContent className="text-xs max-w-md">
-          <DialogHeader className="bg-gradient-to-r from-sky-100 to-indigo-100 -mx-6 -mt-6 px-4 py-2 rounded-t-lg mb-2 border-b border-sky-200">
-            <DialogTitle>Cambiar segmento</DialogTitle>
-            <DialogDescription>
-              {asignando?.nombre_completo} · actual: {asignando?.segmento ? `${asignando.segmento}${asignando.segmento_base ? ` (${asignando.segmento_base})` : ''}` : 'Sin segmento'}
-              {` · segmentos de ${nombreBase}`}
-            </DialogDescription>
+        <DialogContent className="text-xs sm:max-w-xl">
+          <DialogHeader className="bg-gradient-to-r from-sky-100 to-indigo-100 -mx-6 -mt-6 px-4 py-2 rounded-t-lg mb-1 border-b border-sky-200">
+            <DialogTitle>Cambiar segmento o rol</DialogTitle>
+            <DialogDescription className="sr-only">Asignar segmento y rol a {asignando?.nombre_completo}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <div className="space-y-1">
-              <Label className="text-xs">Nuevo segmento</Label>
-              <Select value={nuevoSegmento} onValueChange={setNuevoSegmento}>
-                <SelectTrigger className="!h-7 text-xs border-sky-500"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={SIN_SEGMENTO}>Sin segmento (retirar)</SelectItem>
-                  {activos.map((s) => <SelectItem key={s.idsegmento} value={s.idsegmento}>{s.nombre}</SelectItem>)}
-                </SelectContent>
-              </Select>
+          {asignando && (
+            <div className="space-y-3">
+              {/* Usuario */}
+              <div className="flex items-center gap-3">
+                <IconoTipoUsuario tipo={asignando.tipo_usuario} tamano="md" />
+                <div>
+                  <div className="text-sm font-semibold text-slate-800">{asignando.nombre_completo}</div>
+                  <div className="text-slate-500">{asignando.tipo_usuario} · {asignando.username}</div>
+                </div>
+              </div>
+
+              {/* Actual / Nuevo */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Actual</div>
+                  <div className="space-y-0.5">
+                    <div className="text-slate-500">Base</div>
+                    <div className="font-medium">{asignando.segmento_base ?? '-'}</div>
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="text-slate-500">Segmento</div>
+                    {asignando.segmento
+                      ? <span className="inline-block px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">{asignando.segmento}</span>
+                      : <span className="text-slate-400">Sin segmento</span>}
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="text-slate-500">Rol</div>
+                    <EtiquetaRol rol={asignando.rolsegmento} />
+                  </div>
+                </div>
+
+                <div className="rounded-md border border-sky-300 bg-sky-50/50 p-3 space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-sky-700">Nuevo</div>
+                  <div className="space-y-0.5">
+                    <div className="text-slate-500">Base</div>
+                    {nombreBase ? <div className="font-medium">{nombreBase}</div> : <div className="text-amber-700">Seleccione el producto y la base</div>}
+                  </div>
+                  <div className="space-y-0.5">
+                    <Label className="text-xs font-normal text-slate-500">Segmento</Label>
+                    <Select value={nuevoSegmento} onValueChange={setNuevoSegmento} disabled={!idbase}>
+                      <SelectTrigger className="!h-7 text-xs border-sky-500 bg-white"><SelectValue placeholder="Seleccione el segmento" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={SIN_SEGMENTO}>Sin segmento (retirar)</SelectItem>
+                        {activos.map((s) => <SelectItem key={s.idsegmento} value={s.idsegmento}>{s.nombre}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {nuevoSegmento !== SIN_SEGMENTO && (
+                    <div className="space-y-0.5">
+                      <Label className="text-xs font-normal text-slate-500">Rol</Label>
+                      <Select value={rolSegmento} onValueChange={(v) => setRolSegmento(v as RolSegmento)}>
+                        <SelectTrigger className="!h-7 text-xs border-sky-500 bg-white"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {(ROLES_SEGMENTO_POR_TIPO[asignando.tipo_usuario] ?? []).map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs">Motivo del cambio (obligatorio)</Label>
+                <Textarea value={motivo} onChange={(e) => setMotivo(e.target.value)} className="min-h-[60px] text-xs border-sky-500" />
+              </div>
+              <div className="flex gap-3">
+                <Button className="flex-1 !h-7" onClick={asignar} disabled={guardando}>Guardar</Button>
+                <Button className="flex-1 !h-7 bg-black hover:bg-gray-800 text-white" onClick={() => setAsignando(null)}>Cancelar</Button>
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Motivo (obligatorio)</Label>
-              <Textarea value={motivo} onChange={(e) => setMotivo(e.target.value)} className="min-h-[60px] text-xs border-sky-500" />
-            </div>
-            <div className="flex gap-3 pt-2">
-              <Button className="flex-1 !h-7" onClick={asignar} disabled={guardando}>Guardar</Button>
-              <Button className="flex-1 !h-7 bg-black hover:bg-gray-800 text-white" onClick={() => setAsignando(null)}>Cancelar</Button>
-            </div>
-          </div>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -325,16 +392,18 @@ export function SegmentoUsuario() {
           </DialogHeader>
           <table className="w-full border-collapse">
             <thead><tr className="bg-slate-200">
-              {['Segmento', 'Base', 'Desde', 'Hasta', 'Motivo', 'Asignado por'].map((h) => <th key={h} className="text-left px-2 py-1">{h}</th>)}
+              {['Segmento', 'Base', 'Rol', 'Desde', 'Hasta', 'Motivo', 'Fin', 'Asignado por'].map((h) => <th key={h} className="text-left px-2 py-1">{h}</th>)}
             </tr></thead>
             <tbody>
               {historial.map((h) => (
                 <tr key={h.idusuariosegmento} className={`border-b border-slate-200 ${h.vigente ? 'bg-indigo-50 font-medium' : ''}`}>
                   <td className="px-2 py-1">{h.segmento}{h.vigente && ' (vigente)'}</td>
-                  <td className="px-2 py-1">{h.segmento_base ?? '-'}</td>
+                  <td className="px-2 py-1">{h.segmento_base ?? '-'}{h.estadobase && h.estadobase !== 'activo' && <span className="ml-1 px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px]">Inactiva</span>}</td>
+                  <td className="px-2 py-1"><EtiquetaRol rol={h.rolsegmento} /></td>
                   <td className="px-2 py-1 whitespace-nowrap">{formatearFechaHora(h.fechainicio)}</td>
                   <td className="px-2 py-1 whitespace-nowrap">{h.fechafin ? formatearFechaHora(h.fechafin) : '-'}</td>
                   <td className="px-2 py-1">{h.motivo ?? '-'}</td>
+                  <td className="px-2 py-1 whitespace-nowrap">{h.motivofin ? FIN[h.motivofin] : '-'}</td>
                   <td className="px-2 py-1">{h.asignadopor}</td>
                 </tr>
               ))}

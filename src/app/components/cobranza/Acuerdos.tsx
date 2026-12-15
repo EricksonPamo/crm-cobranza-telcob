@@ -1,13 +1,5 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 
-// Obtener fecha actual en formato YYYY-MM-DD
-const obtenerFechaActual = () => {
-  const hoy = new Date();
-  const year = hoy.getFullYear();
-  const month = String(hoy.getMonth() + 1).padStart(2, '0');
-  const day = String(hoy.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -16,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Popover, PopoverTrigger, PopoverContent } from '../ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
 import { Textarea } from '../ui/textarea';
-import { Search, ChevronLeft, ChevronRight, ChevronDown, Pencil } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, ChevronDown, Handshake } from 'lucide-react';
 import { ModalEdicionAcuerdo } from './ModalEdicionAcuerdo';
 import { toast as notificar } from 'sonner';
 import { toast } from '@/app/lib/mensajes';
@@ -37,6 +29,7 @@ interface Acuerdo {
   montoAcuerdo: number;
   cuotas: number;
   fechaCreacion: string;
+  horaCreacion: string;
   agente: string;
   estado: string;
   moneda?: string;
@@ -70,6 +63,7 @@ function aAcuerdo(a: AcuerdoApi): Acuerdo {
     montoAcuerdo: Number(a.montonegociado),
     cuotas: a.cantidadcuotas,
     fechaCreacion: fechaLocal(new Date(a.fechacreacion)),
+    horaCreacion: new Date(a.fechacreacion).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }),
     agente: a.agente,
     estado: a.estadoacuerdo,
     moneda: a.moneda ?? 'PEN',
@@ -83,23 +77,23 @@ export function Acuerdos() {
   const productosActivos = useProductosActivos();
 
   // Estados del formulario de búsqueda (lo que el usuario está editando)
-  const fechaActual = obtenerFechaActual();
-  const [buscarPor, setBuscarPor] = useState('fechaCreacion');
+  const [buscarPor, setBuscarPor] = useState('identificacion');
   const [valorBusqueda, setValorBusqueda] = useState('');
-  const [fechaDesde, setFechaDesde] = useState(fechaActual);
-  const [fechaHasta, setFechaHasta] = useState(fechaActual);
+  // Desde/Hasta empiezan vacios; la tabla no se llena hasta pulsar Buscar.
+  const [fechaDesde, setFechaDesde] = useState('');
+  const [fechaHasta, setFechaHasta] = useState('');
   const [productosSeleccionados, setProductosSeleccionados] = useState<string[]>([]);
 
   // Estados de búsqueda aplicados (lo que se usa para filtrar la tabla)
-  const [buscarPorAplicado, setBuscarPorAplicado] = useState('fechaCreacion');
+  const [buscarPorAplicado, setBuscarPorAplicado] = useState('identificacion');
   const [valorBusquedaAplicado, setValorBusquedaAplicado] = useState('');
-  const [fechaDesdeAplicado, setFechaDesdeAplicado] = useState(fechaActual);
-  const [fechaHastaAplicado, setFechaHastaAplicado] = useState(fechaActual);
+  const [fechaDesdeAplicado, setFechaDesdeAplicado] = useState('');
+  const [fechaHastaAplicado, setFechaHastaAplicado] = useState('');
   const [productosSeleccionadosAplicado, setProductosSeleccionadosAplicado] = useState<string[]>([]);
   const [mostrarResultados, setMostrarResultados] = useState(true); // Mostrar resultados por defecto
 
   // Estados de filtros de columnas
-  const [filtrosColumna, setFiltrosColumna] = useState<FiltrosColumna>({
+  const FILTROS_COLUMNA_VACIOS: FiltrosColumna = {
     producto: [],
     identificacion: '',
     nombre: '',
@@ -110,7 +104,9 @@ export function Acuerdos() {
     fechaCreacion: [],
     agente: [],
     estado: [],
-  });
+  };
+  const [filtrosColumna, setFiltrosColumna] = useState<FiltrosColumna>(FILTROS_COLUMNA_VACIOS);
+  const [busquedaRealizada, setBusquedaRealizada] = useState(false);
 
   // Estado de paginación
   const [paginaActual, setPaginaActual] = useState(1);
@@ -150,6 +146,10 @@ export function Acuerdos() {
         toast.error('La fecha desde no puede ser mayor que la fecha hasta');
         return;
       }
+      if ((fechaDesde && fechaDesde > fechaLocal()) || (fechaHasta && fechaHasta > fechaLocal())) {
+        toast.error('Las fechas no pueden ser posteriores a hoy');
+        return;
+      }
       if (fechaDesde) filtros.desde = fechaDesde;
       if (fechaHasta) filtros.hasta = fechaHasta;
     } else if (valor) {
@@ -177,14 +177,22 @@ export function Acuerdos() {
     setFechaHastaAplicado(fechaHasta);
     setProductosSeleccionadosAplicado([...productosSeleccionados]);
     setMostrarResultados(true);
+    setBusquedaRealizada(true);
     setPaginaActual(1);
   };
 
-  // Al entrar se muestran los registros creados hoy.
-  useEffect(() => {
-    handleBuscar();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Al cambiar el tipo de busqueda la tabla vuelve a su estado inicial.
+  const cambiarBuscarPor = (valor: string) => {
+    setBuscarPor(valor);
+    setValorBusqueda('');
+    // Las fechas quedan vacias (dd/mm/aaaa) para que el usuario elija el rango.
+    setFechaDesde('');
+    setFechaHasta('');
+    setAcuerdos([]);
+    setBusquedaRealizada(false);
+    setFiltrosColumna(FILTROS_COLUMNA_VACIOS);
+    setPaginaActual(1);
+  };
 
   // Aplicar filtros de columna para selects
   const toggleFiltroColumna = (columna: keyof FiltrosColumna, valor: string) => {
@@ -282,7 +290,7 @@ export function Acuerdos() {
             {/* Buscar por */}
             <div className="w-48">
               <Label htmlFor="buscar-por">Buscar por</Label>
-              <Select value={buscarPor} onValueChange={(value) => setBuscarPor(value)}>
+              <Select value={buscarPor} onValueChange={cambiarBuscarPor}>
                 <SelectTrigger id="buscar-por" className="!h-7 !py-1 text-xs border-sky-500">
                   <SelectValue />
                 </SelectTrigger>
@@ -323,6 +331,7 @@ export function Acuerdos() {
                   <Input
                     id="fecha-desde"
                     type="date"
+                    max={fechaHasta || fechaLocal()}
                     value={fechaDesde}
                     onChange={(e) => setFechaDesde(e.target.value)}
                     className="h-7 text-xs border-sky-500"
@@ -333,6 +342,8 @@ export function Acuerdos() {
                   <Input
                     id="fecha-hasta"
                     type="date"
+                    min={fechaDesde || undefined}
+                    max={fechaLocal()}
                     value={fechaHasta}
                     onChange={(e) => setFechaHasta(e.target.value)}
                     className="h-7 text-xs border-sky-500"
@@ -511,7 +522,7 @@ export function Acuerdos() {
                     <th className="border border-sky-500 px-2 py-1.5 text-center text-sm font-bold text-slate-700 w-[60px]">
                       Cuotas
                     </th>
-                    <th className="border border-sky-500 px-2 py-1.5 text-center text-sm font-bold text-slate-700 w-28">
+                    <th className="border border-sky-500 px-2 py-1.5 text-center text-sm font-bold text-slate-700 w-40">
                       <div className="space-y-1">
                         <div>Fecha Creación</div>
                         <Select
@@ -626,7 +637,7 @@ export function Acuerdos() {
                       </td>
                       <td className="border border-slate-300 px-2 py-1 text-xs">
                         <div className="truncate">
-                          {formatearFecha(acuerdo.fechaCreacion)}
+                          {formatearFecha(acuerdo.fechaCreacion)} {acuerdo.horaCreacion}
                         </div>
                       </td>
                       <td className="border border-slate-300 px-2 py-1 text-xs">
@@ -644,9 +655,10 @@ export function Acuerdos() {
                           variant="ghost"
                           size="sm"
                           onClick={() => abrirEdicionAcuerdo(acuerdo)}
-                          className="h-8 w-8 p-0"
+                          title="Gestionar acuerdo"
+                          className="h-8 w-8 p-0 bg-green-100 text-green-700 ring-green-200 hover:bg-green-200 hover:text-green-800 hover:ring-green-300"
                         >
-                          <Pencil className="w-4 h-4" />
+                          <Handshake className="w-4 h-4" />
                         </Button>
                       </td>
                     </tr>
@@ -656,7 +668,9 @@ export function Acuerdos() {
 
               {acuerdosPaginados.length === 0 && (
                 <div className="text-center py-8 text-gray-500">
-                  No se encontraron acuerdos con los criterios especificados
+                  {busquedaRealizada
+                    ? 'No se encontraron acuerdos con los criterios especificados'
+                    : 'Realice una búsqueda para ver resultados'}
                 </div>
               )}
             </div>

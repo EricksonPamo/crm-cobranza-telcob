@@ -78,9 +78,9 @@ router.get(
     );
     w.agregarSi(req.query.idbase, 'cg.idbase = $#');
 
-    // La cartera del agente ya acota la consulta: un Cobrador solo ve sus
+    // La cartera del agente ya acota la consulta: un Asesor solo ve sus
     // cuentas asignadas, asi que no necesita anadir otro filtro para listar.
-    if (req.usuario.rol === 'Cobrador') {
+    if (req.usuario.rol === 'Asesor') {
       w.agregar('asg.idusuario = $#', req.usuario.id);
     } else {
       w.agregarSi(req.query.idusuario, 'asg.idusuario = $#');
@@ -169,9 +169,19 @@ router.get(
     const cuenta = (await q(`${SELECT_CUENTA} WHERE cg.idcuenta = $1`, [req.params.idcuenta]))[0];
     if (!cuenta) throw noEncontrado('Cuenta no encontrada');
 
-    // Un agente solo abre fichas de su cartera.
-    if (req.usuario.rol === 'Cobrador' && cuenta.idagente && cuenta.idagente !== req.usuario.id) {
-      throw prohibido('Esta cuenta no esta asignada a tu cartera');
+    // Un agente solo abre fichas de su cartera, salvo los clientes de una tarea
+    // activa que tiene asignada, mientras dure la ventana de la tarea.
+    if (req.usuario.rol === 'Asesor' && cuenta.idagente && cuenta.idagente !== req.usuario.id) {
+      const enTarea = await q(
+        `SELECT 1
+         FROM tarea t
+         JOIN tarea_usuario tu ON tu.idtarea = t.idtarea AND tu.idusuario = $1
+         JOIN tarea_detalle td ON td.idtarea = t.idtarea AND td.identificacion = $2
+         WHERE t.idbase = $3 AND t.estado = 'activo' AND NOW() BETWEEN t.fechainicio AND t.fechafin
+         LIMIT 1`,
+        [req.usuario.id, cuenta.identificacion, cuenta.idbase]
+      );
+      if (!enTarea[0]) throw prohibido('Esta cuenta no esta asignada a tu cartera');
     }
 
     const { idproducto, identificacion } = cuenta;
@@ -345,7 +355,7 @@ router.get(
  * GET /api/ficha/:idcuenta/catalogos
  *
  * Tipificaciones que el agente puede usar en esta cuenta, ya agrupadas por
- * tipo (CD, CI, NOC, PP, CV, PA) y con sus reglas: razones de no pago,
+ * tipo (CD, CI, NC, PP, CV, PA) y con sus reglas: razones de no pago,
  * relacionados, limites de acuerdo y adjuntos. Solo los tipos habilitados y
  * visibles en la Ficha para el producto, y solo tipificaciones visibles.
  */

@@ -16,6 +16,7 @@ const SELECT_GESTION = `
          g.idvinculo, g.idrazonnopago, g.idacuerdo, g.idusuario, g.tipo_registro,
          cg.nombrecompleto,
          p.nombre  AS producto,
+         bs.nombre AS base,
          t.resultado AS tipificacion,
          tt.nombre AS tipo_contacto,
          cc.nombre AS canal,
@@ -27,6 +28,7 @@ const SELECT_GESTION = `
   FROM gestion g
   JOIN cuenta_gestion cg ON cg.idcuenta = g.idcuenta
   JOIN productos p ON p.idproducto = g.idproducto
+  LEFT JOIN bases bs ON bs.idbase = cg.idbase
   JOIN tipificacion t ON t.idtipificacion = g.idtipificacion
   JOIN tipificacion_tipo tt ON tt.idtipotipificacion = g.idtipotipificacion
   JOIN canal_comunicacion cc ON cc.idcanalcomunicacion = g.idcanalcomunicacion
@@ -75,7 +77,7 @@ router.get(
     }
 
     // Los agentes solo ven sus propias gestiones; supervision ve todas.
-    if (req.usuario.rol === 'Cobrador') {
+    if (req.usuario.rol === 'Asesor') {
       w.agregar('g.idusuario = $#', req.usuario.id);
     }
 
@@ -283,7 +285,7 @@ router.get(
     );
     const gestion = filas[0];
     if (!gestion) throw noEncontrado('Gestion no encontrada');
-    if (req.usuario.rol === 'Cobrador' && gestion.idusuario !== req.usuario.id) {
+    if (req.usuario.rol === 'Asesor' && gestion.idusuario !== req.usuario.id) {
       throw noEncontrado('Gestion no encontrada');
     }
 
@@ -298,7 +300,7 @@ router.get(
   })
 );
 
-/** Resumen por telefono de una cuenta: contadores CD/CI/NOC/INV de la Ficha. */
+/** Resumen por telefono de una cuenta: contadores CD/CI/NC/INV de la Ficha. */
 router.get(
   '/gestiones/telefonos/:idcuenta',
   lectura,

@@ -21,7 +21,7 @@ además qué perfiles la pueden usar:
 |---|---|
 | `soloAdmin` | Administrador |
 | `administracion` | Administrador, Supervisor |
-| `operacion` | Administrador, Supervisor, Cobrador |
+| `operacion` | Administrador, Supervisor, Asesor |
 | `lectura` | los cinco |
 
 `idusuario` e `idusuariomod` se toman **de la sesión**, nunca del cuerpo de la
@@ -120,7 +120,7 @@ DELETE /api/ficha/:idcuenta/bloqueo
 GET    /api/gestiones            ?idproducto&identificacion&cuenta&nombre&telefono&
                                   idtipificacion&codtipo&idusuario&desde&hasta&destacado
 GET    /api/gestiones/cuenta/:idcuenta
-GET    /api/gestiones/telefonos/:idcuenta   resumen CD/CI/NOC + teléfonos sin gestión
+GET    /api/gestiones/telefonos/:idcuenta   resumen CD/CI/NC + teléfonos sin gestión
 POST   /api/gestiones
 
 GET    /api/acuerdos      ·  GET /api/preacuerdos
@@ -157,17 +157,29 @@ GET    /api/usuario-segmento                     usuarios con su segmento vigent
 GET    /api/usuario-segmento/:idusuario/historial
 PUT    /api/usuario-segmento/:idusuario          { idsegmento|null, motivo }
 
-GET    /api/tareas               ?idproducto&idbase&anuladas=1   (Cobrador: solo las suyas)
+GET    /api/tareas               ?idproducto&idbase&anuladas=1   (Asesor: solo las suyas)
 GET    /api/tareas/:id           tarea + identificaciones con su avance
 POST   /api/tareas               { idproducto, idbase, nombre, fechainicio, fechafin,
                                    usuarios[], identificaciones[] }
 PUT    /api/tareas/:id           nombre, descripción, ventana, usuarios, estado
 POST   /api/tareas/:id/identificaciones
 DELETE /api/tareas/:id/identificaciones/:identificacion
+GET    /api/tareas/:id/gestiones/:identificacion   gestiones de la identificación en la ventana
+GET    /api/tareas/:id/indicadores   totales (CD, CI, NC, PP, CV, PA, PG) y fila por usuario asignado
+GET    /api/tareas?mias=1        tareas activas asignadas al usuario (módulo Tareas)
+GET    /api/tareas/:id/progreso  avance de la tarea para quien la gestiona
+POST   /api/tareas/:id/siguiente { actual? }  siguiente cliente pendiente y bloqueo de su Ficha
 ```
 
-Definiciones de los indicadores: **CEF** (contacto efectivo) = CD, PP, CV, PA o PAG;
-**TRE** = contacto con tercero (CI); **NOC** = no contacto; **PDP** = acuerdos y
+El avance, el detalle y los indicadores de una tarea solo cuentan las gestiones
+hechas por sus usuarios asignados dentro de la ventana de la tarea.
+La creación y administración de tareas está en Configuración > Tareas; el módulo
+Tareas es la ejecución: cada usuario asignado pide el siguiente cliente con
+`/siguiente`, que nunca entrega un cliente ya gestionado en la tarea ni uno que
+otro usuario tiene abierto (bloqueo de la Ficha de cualquiera de sus cuentas).
+
+Definiciones de los indicadores: **CEF** (contacto efectivo) = CD, PP, CV, PA o PG;
+**TRE** = contacto con tercero (CI); **NC** = no contacto; **PDP** = acuerdos y
 pre-acuerdos creados por el agente. *Pagos confirmados* son los registrados en las
 cuotas; *recaudo* son los pagos del cargue del banco sobre cuentas con acuerdo del
 agente. Las metas son las diarias del producto (`producto_config`) multiplicadas

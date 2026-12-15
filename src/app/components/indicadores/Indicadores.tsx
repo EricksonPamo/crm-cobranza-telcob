@@ -65,7 +65,7 @@ function Panel({ titulo, accion, children }: { titulo: string; accion?: React.Re
 
 export function Indicadores() {
   const { currentUser } = useAuth();
-  const esCobrador = currentUser?.rol === 'cobrador';
+  const esAsesor = currentUser?.rol === 'asesor';
   const productos = useProductosActivos();
 
   const hoy = fechaLocal();
@@ -86,9 +86,9 @@ export function Indicadores() {
   const [porHora, setPorHora] = useState<IndicadoresHora | null>(null);
 
   useEffect(() => {
-    if (esCobrador) return;
+    if (esAsesor) return;
     getUsuarios().then((u) => setUsuarios(u.filter((x) => x.estado === 'activo'))).catch(() => undefined);
-  }, [esCobrador]);
+  }, [esAsesor]);
 
   useEffect(() => {
     setIdbase(TODOS);
@@ -101,9 +101,9 @@ export function Indicadores() {
     () => ({
       idproducto: idproducto === TODOS ? undefined : idproducto,
       idbase: idbase === TODOS ? undefined : idbase,
-      idusuario: esCobrador ? undefined : idusuario === TODOS ? 'todos' : idusuario,
+      idusuario: esAsesor ? undefined : idusuario === TODOS ? 'todos' : idusuario,
     }),
-    [idproducto, idbase, idusuario, esCobrador]
+    [idproducto, idbase, idusuario, esAsesor]
   );
 
   const cargar = useCallback(
@@ -178,7 +178,7 @@ export function Indicadores() {
 
   const k = datos?.kpis;
   const nombreAgente =
-    esCobrador || idusuario === currentUser?.id
+    esAsesor || idusuario === currentUser?.id
       ? currentUser?.nombre
       : idusuario === TODOS
         ? 'Todos los agentes'
@@ -234,7 +234,7 @@ export function Indicadores() {
                 </SelectContent>
               </Select>
             </div>
-            {!esCobrador && (
+            {!esAsesor && (
               <div className="space-y-1">
                 <Label className="text-xs">Agente</Label>
                 <Select value={idusuario} onValueChange={(v) => { setIdusuario(v); setDia(null); }}>
@@ -323,7 +323,7 @@ export function Indicadores() {
                 <thead className="sticky top-0">
                   <tr className="bg-gray-200 text-slate-700">
                     <th className="text-left px-2 py-1 font-semibold">Agente</th>
-                    {['Q Gest', 'Q CEF', 'Q TRE', 'Q NOC', '% CEF', 'Q PDP', 'Monto PDP', 'Q Pago', 'Monto Pago'].map((h) => (
+                    {['Q Gest', 'Q CEF', 'Q TRE', 'Q NC', '% CEF', 'Q PDP', 'Monto PDP', 'Q Pago', 'Monto Pago'].map((h) => (
                       <th key={h} className="px-2 py-1 font-semibold text-right whitespace-nowrap">{h}</th>
                     ))}
                   </tr>
@@ -377,7 +377,7 @@ export function Indicadores() {
               <PolarAngleAxis dataKey="eje" tick={{ fontSize: 10, fill: GRIS_TEXTO }} />
               <PolarRadiusAxis tick={false} axisLine={false} domain={[0, (max: number) => Math.max(100, max)]} />
               <Radar name="Meta" dataKey="meta" stroke={VERDE} strokeDasharray="5 4" fill="none" strokeWidth={2} />
-              <Radar name={esCobrador || idusuario !== TODOS ? 'Real' : 'Equipo'} dataKey="real" stroke={AZUL} fill={AZUL} fillOpacity={0.2} strokeWidth={2} dot={{ r: 4 }} />
+              <Radar name={esAsesor || idusuario !== TODOS ? 'Real' : 'Equipo'} dataKey="real" stroke={AZUL} fill={AZUL} fillOpacity={0.2} strokeWidth={2} dot={{ r: 4 }} />
               <Tooltip formatter={(v: number, n: string, p: { payload?: { detalle?: string } }) => [n === 'Meta' ? '100%' : `${v}% (${p.payload?.detalle})`, n]} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
             </RadarChart>

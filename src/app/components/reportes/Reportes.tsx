@@ -11,6 +11,7 @@ import {
   AlertTriangle, ArrowDown, ArrowUp, Ban, Download, Eye, FileText, History, Lock, Pencil, Play, Plus, RotateCcw, Search, Trash2,
 } from 'lucide-react';
 import { toast, confirmar } from '@/app/lib/mensajes';
+import { IconoTipoUsuario } from '../ui/IconoTipoUsuario';
 import {
   createReporte, exportarReporte, getReporte, getReportes, getUsuarios, getVersionesReporte, probarReporte,
   setEstadoReporte, updateReporte, vistaPreviaReporte,
@@ -539,6 +540,7 @@ function EditorReporte({
               {noAdmins.map((u) => (
                 <label key={u.id} className="flex items-center gap-2 px-1 py-0.5 hover:bg-gray-100 rounded cursor-pointer text-xs">
                   <Checkbox checked={asignados.includes(u.id)} onCheckedChange={() => toggleUsuario(u.id)} />
+                  <IconoTipoUsuario tipo={u.tipo_usuario} tamano="xs" />
                   <span className="truncate">{u.nombre_completo}</span>
                   <span className="text-[10px] text-slate-400">{u.tipo_usuario}</span>
                 </label>

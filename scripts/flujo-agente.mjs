@@ -128,7 +128,7 @@ const tipCD = await tipificacion('CD', 'FLUJO - Titular sin capacidad de pago', 
 const tipCI = await tipificacion('CI', 'FLUJO - Deja mensaje con tercero', {
   vinculos: [vinculos[0].idvinculo, vinculos[1].idvinculo],
 });
-const tipNOC = await tipificacion('NOC', 'FLUJO - No contesta');
+const tipNOC = await tipificacion('NC', 'FLUJO - No contesta');
 const tipPP = await tipificacion('PP', 'FLUJO - Promesa de pago');
 const tipCV = await tipificacion('CV', 'FLUJO - Convenio de pago');
 ok('tipificaciones del producto', [tipCD, tipCI, tipNOC, tipPP, tipCV].every(Boolean));
@@ -159,7 +159,7 @@ ok('ficha completa', r.status === 200 &&
 
 r = await req('GET', `/ficha/${idcuenta}/catalogos`);
 ok('catalogos de la ficha', r.status === 200 &&
-   ['CD', 'CI', 'NOC', 'PP', 'CV'].every((c) => r.datos.porTipo?.[c]?.length > 0),
+   ['CD', 'CI', 'NC', 'PP', 'CV'].every((c) => r.datos.porTipo?.[c]?.length > 0),
    Object.keys(r.datos?.porTipo ?? {}).join(','));
 
 // ---- Gestion: validaciones ----

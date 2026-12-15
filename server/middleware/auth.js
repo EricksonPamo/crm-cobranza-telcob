@@ -10,7 +10,7 @@ export const COLUMNAS_USUARIO_PUBLICAS = `
   ultimo_acceso, fecha_creacion, fecha_actualizacion
 `;
 
-export const ROLES = ['Administrador', 'Supervisor', 'Cobrador', 'Analista', 'Contador'];
+export const ROLES = ['Administrador', 'Supervisor', 'Asesor', 'Analista'];
 
 export function firmarToken(usuario) {
   return jwt.sign(
@@ -39,6 +39,9 @@ export function limpiarCookieSesion(res) {
   res.clearCookie(config.auth.cookie, { path: '/' });
 }
 
+// Sesiones abiertas antes de renombrar tipos de usuario (migraciones 030 y 031).
+const ROL_RENOMBRADO = { Cobrador: 'Asesor', Contador: 'Analista' };
+
 function leerToken(req) {
   const deCookie = req.cookies?.[config.auth.cookie];
   if (deCookie) return deCookie;
@@ -66,7 +69,7 @@ export function requireAuth(req, _res, next) {
     req.usuario = {
       id: payload.sub,
       username: payload.username,
-      rol: payload.rol,
+      rol: ROL_RENOMBRADO[payload.rol] ?? payload.rol,
       nombre: payload.nombre,
     };
     return next();
@@ -91,5 +94,5 @@ export function requireRole(...roles) {
 /** Atajos de los agrupamientos de roles que usa el sistema. */
 export const soloAdmin = requireRole('Administrador');
 export const administracion = requireRole('Administrador', 'Supervisor');
-export const operacion = requireRole('Administrador', 'Supervisor', 'Cobrador');
-export const lectura = requireRole('Administrador', 'Supervisor', 'Cobrador', 'Analista', 'Contador');
+export const operacion = requireRole('Administrador', 'Supervisor', 'Asesor');
+export const lectura = requireRole('Administrador', 'Supervisor', 'Asesor', 'Analista');

@@ -10,7 +10,7 @@ import { ModulePlaceholder } from './components/ModulePlaceholder';
 import { FichaGestion } from './components/cobranza/FichaGestion';
 import { Indicadores } from './components/indicadores/Indicadores';
 import { Resultados } from './components/indicadores/Resultados';
-import { Tareas } from './components/tareas/Tareas';
+import { EjecucionTareas } from './components/tareas/EjecucionTareas';
 import { Reportes } from './components/reportes/Reportes';
 import { UserCircle, DollarSign, Calculator } from 'lucide-react';
 import React from 'react';
@@ -65,7 +65,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'tareas',
-        element: <Tareas />,
+        element: <EjecucionTareas />,
       },
       {
         path: 'resultados',

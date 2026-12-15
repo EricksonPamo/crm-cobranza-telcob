@@ -5,7 +5,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Textarea } from '../ui/textarea';
-import { Calendar, Plus, DollarSign, FileText, User, CreditCard, ClipboardList, CheckCircle2, XCircle, Clock, TrendingUp, AlertTriangle, Paperclip } from 'lucide-react';
+import { Calendar, Plus, DollarSign, FileText, CreditCard, ClipboardList, CheckCircle2, XCircle, Clock, TrendingUp, AlertTriangle, Paperclip, Package, Coins, Hash, Tag, CalendarClock } from 'lucide-react';
 import { toast } from '@/app/lib/mensajes';
 import {
   getAcuerdo,
@@ -20,7 +20,7 @@ import {
   type EstadoAcuerdo,
   type TipoDocumentoAdjunto,
 } from '../../lib/db';
-import { fechaLocal, formatearFecha, formatearFechaHora, mensajeError } from '../../lib/formato';
+import { fechaLocal, formatearFecha, mensajeError } from '../../lib/formato';
 
 interface ModalEdicionAcuerdoProps {
   open: boolean;
@@ -433,71 +433,71 @@ export function ModalEdicionAcuerdo({ open, onOpenChange, idacuerdo, onActualiza
           <div className="py-10 text-center text-slate-500 text-xs">Cargando acuerdo...</div>
         ) : (
         <div className="space-y-2 px-1">
-          {/* Información básica del cliente */}
-          <div className="bg-sky-50 rounded-lg p-2 border-2 border-sky-300">
-            <div className="flex items-center gap-2 mb-1">
-              <User className="w-4 h-4 text-sky-500" />
-              <h3 className="text-sm font-bold text-slate-600">Información del Cliente</h3>
+          {/* Cliente */}
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="h-11 w-11 shrink-0 rounded-full bg-gradient-to-br from-sky-200 to-indigo-200 text-indigo-800 font-bold text-sm flex items-center justify-center">
+              {(acuerdo.nombrecompleto ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?'}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5">
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Identificación</Label>
-                <Input value={acuerdo.identificacion} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-slate-800 truncate" title={acuerdo.nombrecompleto ?? ''}>{acuerdo.nombrecompleto || 'Sin nombre'}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-slate-500">ID {acuerdo.identificacion}</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600">
+                  <Package className="w-3 h-3" />
+                  <span className="text-slate-400">Producto:</span>
+                  <span className="font-medium">{acuerdo.producto}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600">
+                  <Coins className="w-3 h-3" />
+                  <span className="text-slate-400">Moneda:</span>
+                  <span className="font-medium">{moneda}</span>
+                </span>
               </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Nombre</Label>
-                <Input value={acuerdo.nombrecompleto ?? ''} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Producto</Label>
-                <Input value={acuerdo.producto} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Moneda</Label>
-                <Input value={moneda} readOnly className="bg-white border-slate-200 text-xs h-7 w-24 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Deuda Total</Label>
-                <div className="flex-1 relative">
-                  <span className="absolute left-2 top-1/2 -translate-y-1/2 text-emerald-500 font-medium text-xs">$</span>
-                  <Input value={formatearMoneda(acuerdo.deudatotal ?? 0)} readOnly className="bg-emerald-50 border-emerald-200 text-xs h-7 pl-5 font-semibold text-emerald-600" />
-                </div>
-              </div>
+            </div>
+            <div className="shrink-0 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-right">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-600/80">Deuda total</p>
+              <p className="text-base font-bold text-emerald-700">{formatearMoneda(acuerdo.deudatotal ?? 0)}</p>
             </div>
           </div>
 
-          {/* Acuerdo Vigente */}
-          <div className="bg-violet-50 rounded-lg p-2 border-2 border-violet-300">
-            <div className="flex items-center gap-2 mb-1">
-              <CreditCard className="w-4 h-4 text-violet-400" />
-              <h3 className="text-sm font-bold text-slate-600">{detalle.reglas.vigente ? 'Acuerdo Vigente' : 'Acuerdo'}</h3>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5">
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Cuenta</Label>
-                <Input value={acuerdo.cuenta} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Estado</Label>
-                <div className="flex-1">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-600 border border-emerald-200">
-                    {acuerdo.estadoacuerdo}
+          {/* Acuerdo vigente */}
+          <div className="bg-violet-50/60 rounded-xl p-3 border border-violet-200">
+            <div className="flex items-center gap-2 mb-2">
+              <CreditCard className="w-4 h-4 text-violet-500" />
+              <h3 className="text-sm font-bold text-slate-700">{detalle.reglas.vigente ? 'Acuerdo Vigente' : 'Acuerdo'}</h3>
+              <div className="ml-auto flex items-center gap-1">
+                {acuerdo.tipo === 'pre-acuerdo' && (
+                  <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                    Pre-acuerdo
                   </span>
-                  {acuerdo.tipo === 'pre-acuerdo' && (
-                    <span className="ml-1 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-600 border border-amber-200">
-                      Pre-acuerdo
-                    </span>
-                  )}
+                )}
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-xs text-emerald-700">
+                  <span className="text-emerald-600">Estado:</span>
+                  <span className="font-semibold">{acuerdo.estadoacuerdo}</span>
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {[
+                { icono: Hash, titulo: 'Cuenta', valor: acuerdo.cuenta || '-', color: 'text-sky-600 bg-sky-50' },
+                { icono: Tag, titulo: 'Tipificación', valor: acuerdo.tipificacion || '-', color: 'text-indigo-600 bg-indigo-50' },
+                {
+                  icono: CalendarClock,
+                  titulo: 'Fecha de creación',
+                  valor: `${formatearFecha(fechaLocal(new Date(acuerdo.fechacreacion)))} ${new Date(acuerdo.fechacreacion).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}`,
+                  color: 'text-amber-600 bg-amber-50',
+                },
+              ].map(({ icono: Icono, titulo, valor, color }) => (
+                <div key={titulo} className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5">
+                  <div className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center ${color}`}>
+                    <Icono className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{titulo}</p>
+                    <p className="text-xs font-semibold text-slate-700 truncate" title={valor}>{valor}</p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Tipificación</Label>
-                <Input value={acuerdo.tipificacion ?? ''} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Fecha Creación</Label>
-                <Input value={formatearFechaHora(acuerdo.fechacreacion)} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
+              ))}
             </div>
 
             {/* Tabla de cuotas */}

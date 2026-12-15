@@ -89,7 +89,7 @@ export function Agendamiento() {
     return new Date(year, month, 1).getDay();
   };
 
-  // Agendamientos del mes visible (el Cobrador ve solo los suyos)
+  // Agendamientos del mes visible (el Asesor ve solo los suyos)
   const cargarMes = useCallback(async () => {
     const desde = fechaLocal(new Date(currentYear, currentMonth, 1));
     const hasta = fechaLocal(new Date(currentYear, currentMonth + 1, 0));

@@ -1158,7 +1158,7 @@ export async function getFicha(idcuenta: string) {
 
 export interface TipificacionFicha {
   idtipificacion: string;
-  codtipotipificacion: 'CD' | 'CI' | 'NOC' | 'PP' | 'CV' | 'PA' | 'PAG' | string;
+  codtipotipificacion: 'CD' | 'CI' | 'NC' | 'PP' | 'CV' | 'PA' | 'PG' | string;
   idtipotipificacion: string;
   tipo: string;
   idcanalcomunicacion: string;
@@ -1262,6 +1262,8 @@ export interface Gestion {
   tipo_registro: TipoRegistroGestion;
   nombrecompleto: string | null;
   producto: string;
+  /** Base de la cuenta gestionada. */
+  base: string | null;
   tipificacion: string | null;
   tipo_contacto: string;
   canal: string;
@@ -2145,6 +2147,14 @@ export async function quitarCarteraSegmento(id: string) {
   return apiDelete<{ success: boolean }>(`/cartera-segmento/${id}`);
 }
 
+/** Rol que desempena el usuario en el segmento asignado. */
+export type RolSegmento = 'Asesor' | 'Apoyo' | 'Supervisor' | 'Jefatura';
+/** Roles que puede tener en el segmento cada tipo de usuario. */
+export const ROLES_SEGMENTO_POR_TIPO: Record<string, RolSegmento[]> = {
+  Asesor: ['Asesor', 'Apoyo'],
+  Supervisor: ['Supervisor', 'Jefatura'],
+};
+
 export interface UsuarioSegmento {
   idusuario: string;
   username: string;
@@ -2155,6 +2165,7 @@ export interface UsuarioSegmento {
   segmento: string | null;
   segmento_idbase: string | null;
   segmento_base: string | null;
+  rolsegmento: RolSegmento | null;
   fechainicio: string | null;
   motivo: string | null;
   cambios: number;
@@ -2165,6 +2176,9 @@ export interface UsuarioSegmentoHistorial {
   idsegmento: string;
   segmento: string;
   segmento_base: string | null;
+  rolsegmento: RolSegmento;
+  motivofin: 'cambio' | 'retirado' | 'base_inactiva' | null;
+  estadobase: string | null;
   fechainicio: string;
   fechafin: string | null;
   vigente: boolean;
@@ -2180,7 +2194,7 @@ export async function getHistorialSegmentoUsuario(idusuario: string) {
   return apiFetch<UsuarioSegmentoHistorial[]>(`/usuario-segmento/${idusuario}/historial`);
 }
 
-export async function asignarSegmentoUsuario(idusuario: string, data: { idsegmento: string | null; motivo: string }) {
+export async function asignarSegmentoUsuario(idusuario: string, data: { idsegmento: string | null; rolsegmento: RolSegmento | null; motivo: string }) {
   return apiPut<{ success: boolean }>(`/usuario-segmento/${idusuario}`, data);
 }
 
@@ -2217,6 +2231,63 @@ export interface TareaDetalleFila {
   gestiones: number;
 }
 
+export interface TareaGestion {
+  idgestion: string;
+  fechagestion: string;
+  cuenta: string | null;
+  telefono: string | null;
+  codtipotipificacion: string | null;
+  observacion: string | null;
+  tipo_registro: string;
+  tipificacion: string;
+  tipo_contacto: string;
+  canal: string;
+  razon_nopago: string | null;
+  agente: string;
+  monto_acuerdo: string | null;
+  cuotas: number | null;
+}
+
+/** Gestiones de una identificacion dentro de la ventana de la tarea. */
+export async function getGestionesTarea(idtarea: string, identificacion: string) {
+  return apiFetch<TareaGestion[]>(`/tareas/${idtarea}/gestiones/${encodeURIComponent(identificacion)}`);
+}
+
+/** Indicadores de gestion de una tarea (totales y por usuario). */
+export interface TareaIndicadoresFila {
+  gestiones: number;
+  clientes: number;
+  cd: number;
+  ci: number;
+  nc: number;
+  promesas: number;
+  monto_promesas: number;
+  convenios: number;
+  monto_convenios: number;
+  /** Preacuerdos (PA) y pagos (PG): con CD, CI, NC, PP y CV suman las gestiones. */
+  pa: number;
+  pg: number;
+  cef: number;
+}
+
+export interface TareaIndicadoresUsuario extends TareaIndicadoresFila {
+  idusuario: string;
+  nombre: string;
+  tipo_usuario: string | null;
+  asignado: boolean;
+  ultima_gestion: string | null;
+}
+
+export interface TareaIndicadores {
+  tarea: Tarea;
+  total: TareaIndicadoresFila & { identificaciones: number };
+  usuarios: TareaIndicadoresUsuario[];
+}
+
+export async function getIndicadoresTarea(idtarea: string) {
+  return apiFetch<TareaIndicadores>(`/tareas/${idtarea}/indicadores`);
+}
+
 export interface TareaCarga {
   agregadas: number;
   repetidas?: number;
@@ -2228,6 +2299,55 @@ export async function getTareas(filtros: { idproducto?: string; idbase?: string;
   return apiFetch<Tarea[]>(
     `/tareas${qs({ idproducto: filtros.idproducto, idbase: filtros.idbase, anuladas: filtros.anuladas ? '1' : undefined })}`
   );
+}
+
+/** Tareas activas asignadas al usuario (modulo Tareas, ejecucion). */
+export async function getMisTareas() {
+  return apiFetch<(Tarea & { mis_gestionadas: number })[]>('/tareas?mias=1');
+}
+
+/** Avance de una tarea para quien la gestiona. */
+export interface TareaProgreso {
+  idtarea: string;
+  nombre: string;
+  fechainicio: string;
+  fechafin: string;
+  total: number;
+  gestionadas: number;
+  /** Clientes que otros usuarios de la tarea tienen abiertos ahora. */
+  en_gestion: number;
+  pendientes: number;
+  situacion?: string;
+}
+
+export type TareaSiguiente =
+  | { fin: false; identificacion: string; idcuenta: string; nombrecompleto: string | null; progreso: TareaProgreso }
+  | { fin: true; motivo: MotivoFinTarea; mensaje: string; progreso?: TareaProgreso };
+
+/** Por que /siguiente no entrega cliente. */
+export type MotivoFinTarea = 'tiempo_terminado' | 'anulada' | 'no_inicia' | 'sin_pendientes' | 'en_gestion_por_otros';
+
+/**
+ * Pide el siguiente cliente pendiente de la tarea y abre su Ficha a nombre del
+ * usuario. `actual` es la cuenta recien gestionada, cuya Ficha se libera.
+ */
+export async function siguienteClienteTarea(idtarea: string, actual?: string | null) {
+  return apiPost<TareaSiguiente>(`/tareas/${idtarea}/siguiente`, { actual: actual ?? null });
+}
+
+/** Texto para el usuario cuando la tarea ya no entrega clientes. */
+export function mensajeFinTarea(r: { motivo: MotivoFinTarea; mensaje: string }) {
+  switch (r.motivo) {
+    case 'tiempo_terminado': return 'La tarea fue deshabilitada porque su tiempo asignado terminó.';
+    case 'anulada': return 'La tarea fue anulada.';
+    case 'no_inicia': return 'La tarea aún no inicia.';
+    case 'sin_pendientes': return 'La tarea no tiene clientes pendientes.';
+    default: return r.mensaje.endsWith('.') ? r.mensaje : `${r.mensaje}.`;
+  }
+}
+
+export async function getProgresoTarea(idtarea: string) {
+  return apiFetch<TareaProgreso>(`/tareas/${idtarea}/progreso`);
 }
 
 export async function getTarea(idtarea: string) {

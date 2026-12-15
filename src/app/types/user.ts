@@ -1,9 +1,8 @@
 export type UserRole =
   | 'admin'
   | 'supervisor'
-  | 'cobrador'
-  | 'analista'
-  | 'contador';
+  | 'asesor'
+  | 'analista';
 
 export interface User {
   id: string;
@@ -18,17 +17,15 @@ export interface User {
 export const roleMapBDtoApp: Record<string, UserRole> = {
   'Administrador': 'admin',
   'Supervisor': 'supervisor',
-  'Cobrador': 'cobrador',
+  'Asesor': 'asesor',
   'Analista': 'analista',
-  'Contador': 'contador',
 };
 
 export const roleMapAppToBD: Record<UserRole, string> = {
   'admin': 'Administrador',
   'supervisor': 'Supervisor',
-  'cobrador': 'Cobrador',
+  'asesor': 'Asesor',
   'analista': 'Analista',
-  'contador': 'Contador',
 };
 
 export interface ModulePermission {

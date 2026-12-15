@@ -7,12 +7,15 @@ import { Textarea } from '../ui/textarea';
 import { Checkbox } from '../ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Plus, Eye, Upload, Ban, RotateCcw, Trash2, ExternalLink, RefreshCw, Search } from 'lucide-react';
+import { Plus, Eye, Upload, Ban, RotateCcw, Trash2, RefreshCw, Search, Pencil, FileText, ChevronLeft, ChevronRight, ChartColumn } from 'lucide-react';
 import { toast, confirmar } from '@/app/lib/mensajes';
+import { AsignadorUsuarios } from './AsignadorUsuarios';
+import { IconoTipoUsuario } from '../ui/IconoTipoUsuario';
+import { IndicadoresTarea } from './IndicadoresTarea';
 import {
-  agregarIdentificacionesTarea, bloquearFicha, createTarea, getBasesByProducto, getTarea, getTareas, getUsuarios,
+  agregarIdentificacionesTarea, createTarea, getBasesByProducto, getGestionesTarea, getTarea, getTareas, getUsuarios,
   quitarIdentificacionTarea, updateTarea,
-  type Base, type PerfilUsuario, type Tarea, type TareaCarga, type TareaDetalleFila,
+  type Base, type PerfilUsuario, type Tarea, type TareaCarga, type TareaDetalleFila, type TareaGestion,
 } from '../../lib/db';
 import { formatearFechaHora, formatearMoneda, mensajeError } from '../../lib/formato';
 import { useProductosActivos } from '../../lib/listados';
@@ -20,10 +23,17 @@ import { useAuth } from '../../contexts/AuthContext';
 
 const TODOS = '__todos__';
 
+/** Color suave del tipo de contacto de una gestion. */
+const COLOR_CODTIPO: Record<string, string> = {
+  CD: 'bg-green-100 text-green-800 border-green-200',
+  CI: 'bg-yellow-100 text-yellow-800 border-yellow-200',
+  NC: 'bg-red-100 text-red-700 border-red-200',
+};
+
 const COLOR_SITUACION: Record<string, string> = {
   'En curso': 'bg-green-100 text-green-800',
   Programada: 'bg-sky-100 text-sky-800',
-  Finalizada: 'bg-gray-200 text-gray-700',
+  Finalizada: 'bg-red-100 text-red-700',
   Anulada: 'bg-red-100 text-red-700',
 };
 
@@ -69,7 +79,7 @@ function EntradaIdentificaciones({ valor, onChange }: { valor: string; onChange:
     <div className="space-y-1">
       <div className="flex items-center justify-between">
         <Label className="text-xs font-medium text-slate-600">Identificaciones ({cantidad})</Label>
-        <Button type="button" variant="outline" size="sm" className="h-6 text-xs px-2" onClick={() => ref.current?.click()}>
+        <Button type="button" size="sm" className="h-6 text-xs px-2" onClick={() => ref.current?.click()}>
           <Upload className="w-3 h-3 mr-1" /> Cargar archivo
         </Button>
         <input ref={ref} type="file" accept=".csv,.txt" className="hidden" onChange={(e) => leerArchivo(e.target.files?.[0])} />
@@ -80,24 +90,6 @@ function EntradaIdentificaciones({ valor, onChange }: { valor: string; onChange:
         placeholder="Una identificación por línea (o separadas por coma). El archivo usa la primera columna."
         className="min-h-[90px] text-xs border-sky-500 font-mono"
       />
-    </div>
-  );
-}
-
-function SelectorUsuarios({ usuarios, seleccion, onChange }: { usuarios: PerfilUsuario[]; seleccion: string[]; onChange: (ids: string[]) => void }) {
-  const toggle = (id: string) => onChange(seleccion.includes(id) ? seleccion.filter((x) => x !== id) : [...seleccion, id]);
-  return (
-    <div className="space-y-1">
-      <Label className="text-xs font-medium text-slate-600">Usuarios asignados ({seleccion.length})</Label>
-      <div className="border-2 border-sky-500 rounded-md max-h-32 overflow-y-auto p-1 grid grid-cols-2 gap-x-2">
-        {usuarios.map((u) => (
-          <label key={u.id} className="flex items-center gap-2 px-1 py-0.5 hover:bg-gray-100 rounded cursor-pointer text-xs">
-            <Checkbox checked={seleccion.includes(u.id)} onCheckedChange={() => toggle(u.id)} />
-            <span className="truncate">{u.nombre_completo}</span>
-            <span className="text-[10px] text-slate-400">{u.tipo_usuario}</span>
-          </label>
-        ))}
-      </div>
     </div>
   );
 }
@@ -129,9 +121,11 @@ export function Tareas() {
 
   // Detalle
   const [idDetalle, setIdDetalle] = useState<string | null>(null);
+  const [idIndicadores, setIdIndicadores] = useState<string | null>(null);
   const [detalle, setDetalle] = useState<{ tarea: Tarea; detalle: TareaDetalleFila[] } | null>(null);
   const [masIdent, setMasIdent] = useState('');
   const [edicion, setEdicion] = useState<{ nombre: string; descripcion: string; inicio: string; fin: string; usuarios: string[] } | null>(null);
+  const [verGestion, setVerGestion] = useState<{ fila: TareaDetalleFila; gestiones: TareaGestion[] | null } | null>(null);
   const [filtroDetalle, setFiltroDetalle] = useState<'todas' | 'pendientes' | 'gestionadas'>('todas');
 
   const cargar = useCallback(async (silencioso = false) => {
@@ -292,19 +286,6 @@ export function Tareas() {
     }
   };
 
-  const gestionar = async (fila: TareaDetalleFila) => {
-    if (!fila.idcuenta) return;
-    try {
-      await bloquearFicha(fila.idcuenta);
-      sessionStorage.setItem('fichaGestionAbierta', 'true');
-      sessionStorage.setItem('clienteGestionId', fila.idcuenta);
-      const ventana = window.open(`/cobranza/ficha?idcuenta=${fila.idcuenta}`, '_blank');
-      if (!ventana) toast.error('No se pudo abrir la ficha. Permita ventanas emergentes en su navegador.');
-    } catch (e) {
-      toast.error(mensajeError(e, 'No se pudo abrir la ficha'));
-    }
-  };
-
   const tareasFiltradas = useMemo(() => {
     const b = busqueda.trim().toLowerCase();
     if (!b) return tareas;
@@ -318,17 +299,35 @@ export function Tareas() {
     return filas;
   }, [detalle, filtroDetalle]);
 
+  // Paginacion de la tabla del detalle: 10 por pagina; vuelve a la 1 al cambiar de tarea o filtro.
+  const POR_PAGINA = 10;
+  const [paginaDetalle, setPaginaDetalle] = useState(1);
+  useEffect(() => { setPaginaDetalle(1); }, [idDetalle, filtroDetalle]);
+  const totalPaginasDetalle = Math.max(1, Math.ceil(filasDetalle.length / POR_PAGINA));
+  const paginaVisible = Math.min(paginaDetalle, totalPaginasDetalle);
+  const filasPagina = filasDetalle.slice((paginaVisible - 1) * POR_PAGINA, paginaVisible * POR_PAGINA);
+
   const t = detalle?.tarea;
-  const enCurso = t?.situacion === 'En curso';
+  // Las finalizadas y las anuladas solo se consultan.
+  const editable = t?.estado === 'activo' && t?.situacion !== 'Finalizada';
+
+  const abrirGestion = async (fila: TareaDetalleFila) => {
+    if (!idDetalle) return;
+    setVerGestion({ fila, gestiones: null });
+    try {
+      setVerGestion({ fila, gestiones: await getGestionesTarea(idDetalle, fila.identificacion) });
+    } catch (e) {
+      setVerGestion(null);
+      toast.error(mensajeError(e, 'No se pudo cargar la gestión'));
+    }
+  };
 
   return (
-    <div className="p-6 space-y-3">
-      <div>
-        <h1 className="text-3xl font-semibold text-gray-900">Tareas</h1>
-        <p className="text-gray-600 text-xs">
-          {gestor ? 'Asigne listas de identificaciones a sus usuarios dentro de una ventana de tiempo' : 'Tareas asignadas a su usuario'}
-        </p>
-      </div>
+    <div className="space-y-3">
+      <p className="text-gray-600 text-xs">
+        Cree tareas con listas de identificaciones, asígnelas a sus usuarios y defina su ventana de tiempo.
+        Los usuarios asignados las gestionan desde el módulo Tareas.
+      </p>
 
       <Card className="border-2 border-sky-400">
         <CardContent className="py-3">
@@ -403,7 +402,8 @@ export function Tareas() {
                       <td className="px-2 py-1">
                         <div className="flex gap-1">
                           <Button variant="ghost" size="icon" className="h-6 w-6" title="Ver detalle" onClick={() => setIdDetalle(x.idtarea)}><Eye className="w-4 h-4 text-sky-600" /></Button>
-                          {gestor && (
+                          <Button variant="ghost" size="icon" className="h-6 w-6" title="Indicadores" onClick={() => setIdIndicadores(x.idtarea)}><ChartColumn className="w-4 h-4 text-indigo-600" /></Button>
+                          {gestor && new Date(x.fechafin) >= new Date() && (
                             <Button variant="ghost" size="icon" className="h-6 w-6" title={x.estado === 'activo' ? 'Anular' : 'Reactivar'} onClick={() => cambiarEstado(x)}>
                               {x.estado === 'activo' ? <Ban className="w-4 h-4 text-red-600" /> : <RotateCcw className="w-4 h-4 text-green-600" />}
                             </Button>
@@ -462,7 +462,7 @@ export function Tareas() {
                   <Input type="datetime-local" value={nFin} min={nInicio} onChange={(e) => setNFin(e.target.value)} className="h-7 text-xs border-sky-500" />
                 </div>
               </div>
-              <SelectorUsuarios usuarios={usuarios} seleccion={nUsuarios} onChange={setNUsuarios} />
+              <AsignadorUsuarios usuarios={usuarios} seleccion={nUsuarios} onChange={setNUsuarios} />
               <EntradaIdentificaciones valor={nIdent} onChange={setNIdent} />
             </fieldset>
             <div className="flex gap-3 pt-1">
@@ -481,7 +481,7 @@ export function Tareas() {
             <DialogDescription>{t ? `${t.producto} · ${t.base} · creada por ${t.creadopor}` : 'Cargando...'}</DialogDescription>
           </DialogHeader>
           {t && (
-            <div className="space-y-3">
+            <div className="space-y-3 min-w-0">
               {edicion ? (
                 <div className="p-3 border-2 border-slate-300 rounded-lg space-y-2">
                   <div className="grid grid-cols-2 gap-3">
@@ -502,31 +502,68 @@ export function Tareas() {
                       <Input type="datetime-local" value={edicion.fin} onChange={(e) => setEdicion({ ...edicion, fin: e.target.value })} className="h-7 text-xs border-sky-500" />
                     </div>
                   </div>
-                  <SelectorUsuarios usuarios={usuarios} seleccion={edicion.usuarios} onChange={(u) => setEdicion({ ...edicion, usuarios: u })} />
+                  <AsignadorUsuarios usuarios={usuarios} seleccion={edicion.usuarios} onChange={(u) => setEdicion({ ...edicion, usuarios: u })} />
                   <div className="flex gap-2">
                     <Button size="sm" className="h-7 text-xs" onClick={guardarEdicion} disabled={guardando}>Guardar cambios</Button>
                     <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setEdicion(null)}>Cancelar</Button>
                   </div>
                 </div>
               ) : (
-                <div className="bg-sky-50 rounded-lg p-2 border-2 border-sky-500 grid grid-cols-4 gap-2">
-                  <div><span className="text-slate-500">Inicio:</span> {formatearFechaHora(t.fechainicio)}</div>
-                  <div><span className="text-slate-500">Fin:</span> {formatearFechaHora(t.fechafin)}</div>
-                  <div><span className="text-slate-500">Avance:</span> {t.gestionadas}/{t.identificaciones}</div>
-                  <div><span className={`px-2 py-0.5 rounded-full font-medium ${COLOR_SITUACION[t.situacion]}`}>{t.situacion}</span></div>
-                  <div className="col-span-3"><span className="text-slate-500">Usuarios:</span> {t.usuarios.map((u) => u.nombre).join(', ')}</div>
-                  {gestor && t.estado === 'activo' && (
-                    <div className="text-right">
-                      <Button size="sm" variant="outline" className="h-6 text-xs" onClick={() => setEdicion({
+                <div className="bg-sky-50 rounded-lg p-3 border-2 border-sky-500 space-y-3">
+                  <div className="flex items-start gap-4">
+                    <div className="grid grid-cols-4 gap-4 flex-1">
+                      <div className="space-y-1">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">Situación</div>
+                        <span className={`inline-block px-2 py-0.5 rounded-full font-medium ${COLOR_SITUACION[t.situacion]}`}>{t.situacion}</span>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">Inicio</div>
+                        <div className="font-medium">{formatearFechaHora(t.fechainicio)}</div>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">Fin</div>
+                        <div className="font-medium">{formatearFechaHora(t.fechafin)}</div>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">Avance</div>
+                        <div className="flex items-center gap-2">
+                          <div className="h-1.5 flex-1 rounded-full bg-slate-200 overflow-hidden">
+                            <div className="h-full rounded-full bg-sky-600" style={{ width: `${t.identificaciones ? Math.round((t.gestionadas / t.identificaciones) * 100) : 0}%` }} />
+                          </div>
+                          <span className="font-medium whitespace-nowrap">{t.gestionadas}/{t.identificaciones}</span>
+                        </div>
+                      </div>
+                    </div>
+                    {gestor && editable && (
+                      <Button size="sm" className="h-7 text-xs shrink-0" onClick={() => setEdicion({
                         nombre: t.nombre, descripcion: t.descripcion ?? '', inicio: aLocal(t.fechainicio), fin: aLocal(t.fechafin), usuarios: t.usuarios.map((u) => u.id),
-                      })}>Editar</Button>
+                      })}>
+                        <Pencil className="w-3.5 h-3.5 mr-1" /> Editar
+                      </Button>
+                    )}
+                  </div>
+                  <div className="border-t border-sky-200 pt-2 space-y-1">
+                    <div className="text-[10px] uppercase tracking-wide text-slate-500">Usuarios asignados ({t.usuarios.length})</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {t.usuarios.length === 0 && <span className="text-slate-400">Sin usuarios</span>}
+                      {t.usuarios.map((u) => (
+                        <span key={u.id} className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 pl-0.5 pr-2 py-0.5">
+                          <IconoTipoUsuario tipo={usuarios.find((x) => x.id === u.id)?.tipo_usuario} tamano="xs" />
+                          {u.nombre}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  {t.descripcion && (
+                    <div className="border-t border-sky-200 pt-2 space-y-1">
+                      <div className="text-[10px] uppercase tracking-wide text-slate-500">Descripción</div>
+                      <div>{t.descripcion}</div>
                     </div>
                   )}
-                  {t.descripcion && <div className="col-span-4"><span className="text-slate-500">Descripción:</span> {t.descripcion}</div>}
                 </div>
               )}
 
-              {gestor && t.estado === 'activo' && (
+              {gestor && editable && (
                 <div className="p-3 border-2 border-slate-300 rounded-lg space-y-2">
                   <EntradaIdentificaciones valor={masIdent} onChange={setMasIdent} />
                   <Button size="sm" className="h-7 text-xs" onClick={agregar} disabled={guardando}>
@@ -539,11 +576,15 @@ export function Tareas() {
                 {(['todas', 'pendientes', 'gestionadas'] as const).map((f) => (
                   <Button key={f} size="sm" variant={filtroDetalle === f ? 'default' : 'outline'} className="h-6 text-xs capitalize" onClick={() => setFiltroDetalle(f)}>{f}</Button>
                 ))}
-                <span className="text-slate-500 ml-auto">Gestionada = con gestión dentro de la ventana de la tarea</span>
+                <span className="text-slate-500 ml-auto">Gestionada = gestionada por un usuario asignado dentro de la ventana de la tarea</span>
               </div>
 
-              <div className="border-2 border-slate-300 rounded-lg overflow-auto max-h-[45vh]">
-                <table className="w-full text-xs border-collapse">
+              <div className="border-2 border-slate-300 rounded-lg overflow-auto">
+                <table className="w-full text-xs border-collapse table-fixed">
+                  {/* Anchos fijos: las columnas no se mueven al cambiar de filtro o de pagina. */}
+                  <colgroup>
+                    {[96, undefined, 60, 92, 72, 116, 86, 150, 56].map((w, i) => <col key={i} style={w ? { width: w } : undefined} />)}
+                  </colgroup>
                   <thead className="sticky top-0">
                     <tr className="bg-slate-200 text-slate-700">
                       {['Identificación', 'Nombre', 'Cuentas', 'Deuda', 'Gestiones', 'Última gestión', 'Tipificación', 'Gestionado por', 'Acción'].map((h) => (
@@ -553,40 +594,143 @@ export function Tareas() {
                   </thead>
                   <tbody>
                     {filasDetalle.length === 0 ? (
-                      <tr><td colSpan={9} className="text-center py-6 text-slate-400">Sin identificaciones</td></tr>
-                    ) : filasDetalle.map((f) => (
-                      <tr key={f.identificacion} className="border-b border-slate-200 hover:bg-sky-50">
+                      <tr className="h-9 border-b border-transparent"><td colSpan={9} className="text-center text-slate-400">Sin identificaciones</td></tr>
+                    ) : filasPagina.map((f) => (
+                      <tr key={f.identificacion} className="h-9 border-b border-slate-200 hover:bg-sky-50">
                         <td className="px-2 py-1 font-mono">{f.identificacion}</td>
-                        <td className="px-2 py-1">{f.nombrecompleto ?? '-'}</td>
+                        <td className="px-2 py-1"><div className="truncate" title={f.nombrecompleto ?? undefined}>{f.nombrecompleto ?? '-'}</div></td>
                         <td className="px-2 py-1 text-right">{f.cuentas ?? 0}</td>
                         <td className="px-2 py-1 text-right">{formatearMoneda(Number(f.deudatotal ?? 0), 'PEN')}</td>
                         <td className="px-2 py-1 text-right">{f.gestiones}</td>
                         <td className="px-2 py-1 whitespace-nowrap">{f.ultima_gestion ? formatearFechaHora(f.ultima_gestion) : <span className="text-amber-600">Pendiente</span>}</td>
-                        <td className="px-2 py-1">{f.ultima_tipificacion ?? '-'}</td>
-                        <td className="px-2 py-1">{f.gestionado_por ?? '-'}</td>
+                        <td className="px-2 py-1">{f.ultima_tipificacion ? <span className={`px-2 py-0.5 rounded-md border font-semibold ${COLOR_CODTIPO[f.ultima_tipificacion] ?? 'bg-indigo-100 text-indigo-800 border-indigo-200'}`}>{f.ultima_tipificacion}</span> : '-'}</td>
+                        <td className="px-2 py-1"><div className="truncate" title={f.gestionado_por ?? undefined}>{f.gestionado_por ?? '-'}</div></td>
                         <td className="px-2 py-1">
                           <div className="flex gap-1">
-                            {enCurso && f.idcuenta && t.estado === 'activo' && (
-                              <Button variant="ghost" size="icon" className="h-6 w-6" title="Gestionar" onClick={() => gestionar(f)}>
-                                <ExternalLink className="w-4 h-4 text-purple-600" />
+                            {f.ultima_gestion ? (
+                              // Ya gestionada en la tarea: solo se consulta lo realizado.
+                              <Button variant="ghost" size="icon" className="h-6 w-6" title="Detalle de la gestión" onClick={() => abrirGestion(f)}>
+                                <FileText className="w-4 h-4 text-sky-700" />
                               </Button>
-                            )}
-                            {gestor && t.estado === 'activo' && (
+                            ) : (<>
+                            {gestor && editable && (
                               <Button variant="ghost" size="icon" className="h-6 w-6" title="Quitar de la tarea" onClick={() => quitar(f.identificacion)}>
                                 <Trash2 className="w-4 h-4 text-red-600" />
                               </Button>
                             )}
+                            </>)}
                           </div>
                         </td>
                       </tr>
                     ))}
+                    {/* Filas vacias: la tabla siempre ocupa 10 filas y la ventana no cambia de alto. */}
+                    {Array.from({ length: POR_PAGINA - Math.max(filasPagina.length, 1) }, (_, i) => (
+                      <tr key={`vacia-${i}`} className="h-9 border-b border-transparent" aria-hidden="true"><td colSpan={9} /></tr>
+                    ))}
                   </tbody>
                 </table>
+              </div>
+              <div className="flex justify-between items-center">
+                <div className="text-slate-600">
+                  Página {paginaVisible} de {totalPaginasDetalle} | Total: {filasDetalle.length} registro(s)
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" className="!h-7 text-xs" disabled={paginaVisible === 1} onClick={() => setPaginaDetalle(paginaVisible - 1)}>
+                    <ChevronLeft className="w-4 h-4" /> Anterior
+                  </Button>
+                  <Button variant="outline" size="sm" className="!h-7 text-xs" disabled={paginaVisible === totalPaginasDetalle} onClick={() => setPaginaDetalle(paginaVisible + 1)}>
+                    Siguiente <ChevronRight className="w-4 h-4" />
+                  </Button>
+                </div>
               </div>
             </div>
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Detalle de la gestion realizada en la tarea */}
+      <Dialog open={!!verGestion} onOpenChange={(o) => { if (!o) setVerGestion(null); }}>
+        <DialogContent className="text-xs w-[720px] sm:max-w-[92vw] max-h-[85vh] overflow-y-auto">
+          <DialogHeader className="bg-gradient-to-r from-sky-100 to-indigo-100 -mx-6 -mt-6 px-4 py-2 rounded-t-lg mb-2 border-b border-sky-200">
+            <DialogTitle>Gestión realizada en la tarea</DialogTitle>
+            <DialogDescription className="sr-only">Gestiones de {verGestion?.fila.identificacion}</DialogDescription>
+          </DialogHeader>
+          {verGestion && (
+            <div className="flex items-center gap-4 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+              <div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-500">Identificación</div>
+                <div className="font-mono text-sm font-semibold">{verGestion.fila.identificacion}</div>
+              </div>
+              <div className="border-l border-slate-200 pl-4">
+                <div className="text-[10px] uppercase tracking-wide text-slate-500">Cliente</div>
+                <div className="text-sm font-semibold">{verGestion.fila.nombrecompleto ?? '-'}</div>
+              </div>
+            </div>
+          )}
+          {verGestion && (verGestion.gestiones === null ? (
+            <div className="py-6 text-center text-slate-500">Cargando...</div>
+          ) : verGestion.gestiones.length === 0 ? (
+            <div className="py-6 text-center text-slate-500">No hay gestiones dentro de la ventana de la tarea</div>
+          ) : (
+            <div className="space-y-2">
+              <div className="text-slate-500">{verGestion.gestiones.length === 1 ? '1 gestión' : `${verGestion.gestiones.length} gestiones`} de los usuarios asignados dentro de la ventana de la tarea · de la más reciente a la más antigua</div>
+              {verGestion.gestiones.map((g, i) => (
+                <div key={g.idgestion} className={`rounded-lg border overflow-hidden ${i === 0 ? 'border-sky-400' : 'border-slate-200'}`}>
+                  {/* Encabezado: resultado y fecha */}
+                  <div className={`flex items-center justify-between gap-2 px-3 py-2 border-b ${i === 0 ? 'bg-sky-50 border-sky-200' : 'bg-slate-50 border-slate-200'}`}>
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-md border font-semibold ${COLOR_CODTIPO[g.codtipotipificacion ?? ''] ?? 'bg-indigo-100 text-indigo-800 border-indigo-200'}`}>{g.codtipotipificacion ?? '-'}</span>
+                      <span className="text-sm font-semibold text-slate-800">{g.tipificacion}</span>
+                      {i === 0 && <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px]">Última</span>}
+                    </div>
+                    <span className="text-slate-600 whitespace-nowrap font-medium">{formatearFechaHora(g.fechagestion)}</span>
+                  </div>
+
+                  <div className="p-3 space-y-3 bg-white">
+                    <div className="grid grid-cols-2 gap-x-6">
+                      <dl className="grid grid-cols-[110px_1fr] gap-y-1.5">
+                        <dt className="text-slate-500">Gestionado por</dt><dd className="font-medium">{g.agente}</dd>
+                        <dt className="text-slate-500">Tipo de contacto</dt><dd>{g.tipo_contacto}</dd>
+                        <dt className="text-slate-500">Canal</dt><dd>{g.canal}</dd>
+                      </dl>
+                      <dl className="grid grid-cols-[110px_1fr] gap-y-1.5">
+                        <dt className="text-slate-500">Teléfono</dt><dd className="font-mono">{g.telefono ?? '-'}</dd>
+                        {/* La gestion abarca todas las cuentas del cliente; la cuenta solo importa en acuerdos y pagos. */}
+                        {(g.monto_acuerdo || g.tipo_registro === 'pago' || g.tipo_registro === 'acuerdo') && <><dt className="text-slate-500">Cuenta</dt><dd className="font-mono">{g.cuenta ?? '-'}</dd></>}
+                        {g.razon_nopago && <><dt className="text-slate-500">Razón de no pago</dt><dd>{g.razon_nopago}</dd></>}
+                      </dl>
+                    </div>
+
+                    {g.monto_acuerdo && (
+                      <div className="flex items-center gap-6 rounded-md border border-green-200 bg-green-50 px-3 py-2">
+                        <div>
+                          <div className="text-[10px] uppercase tracking-wide text-green-700">Monto del acuerdo</div>
+                          <div className="text-sm font-semibold text-green-900">{formatearMoneda(Number(g.monto_acuerdo), 'PEN')}</div>
+                        </div>
+                        {g.cuotas ? (
+                          <div>
+                            <div className="text-[10px] uppercase tracking-wide text-green-700">Cuotas</div>
+                            <div className="text-sm font-semibold text-green-900">{g.cuotas}</div>
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+
+                    {g.observacion && (
+                      <div className="space-y-1">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">Observación</div>
+                        <div className="whitespace-pre-wrap rounded-md border-l-4 border-slate-300 bg-slate-50 px-3 py-2 text-slate-700">{g.observacion}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </DialogContent>
+      </Dialog>
+
+      <IndicadoresTarea idtarea={idIndicadores} onClose={() => setIdIndicadores(null)} />
     </div>
   );
 }

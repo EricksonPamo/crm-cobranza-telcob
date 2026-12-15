@@ -55,7 +55,7 @@ import {
   Tag,
   RotateCcw,
 } from 'lucide-react';
-import { toast } from '@/app/lib/mensajes';
+import { esperarMensajes, toast } from '@/app/lib/mensajes';
 import { roleLabels } from '../../data/modules';
 import { useAuth } from '../../contexts/AuthContext';
 import { ModalEdicionAcuerdo } from './ModalEdicionAcuerdo';
@@ -69,11 +69,15 @@ import {
   getFicha,
   getGestionesPorCuenta,
   getTelefonosDeCuenta,
+  getProgresoTarea,
   liberarBloqueoFicha,
+  mensajeFinTarea,
   liberarBloqueoFichaAlSalir,
   reactivarAcuerdo,
   renovarBloqueoFicha,
+  siguienteClienteTarea,
   type CatalogosFicha,
+  type TareaProgreso,
   type Ficha,
   type FichaColumna,
   type Gestion,
@@ -139,7 +143,7 @@ interface ClienteSesion {
   nombreCliente?: string;
 }
 
-type TipoFormulario = 'CD' | 'CI' | 'NOC';
+type TipoFormulario = 'CD' | 'CI' | 'NC';
 
 // Funciones auxiliares
 const formatearMoneda = (valor: number, moneda?: string) => formatearMonedaBase(valor, moneda);
@@ -165,11 +169,11 @@ const getEstadoAcuerdoColor = (estado: string) => {
 const NOMBRE_TIPO: Record<string, string> = {
   CD: 'Contacto Directo',
   CI: 'Contacto Indirecto',
-  NOC: 'No Contacto',
+  NC: 'No Contacto',
   PP: 'Promesa de Pago',
   CV: 'Convenio de Pago',
   PA: 'Pre-Acuerdo',
-  PAG: 'Pago',
+  PG: 'Pago',
 };
 
 const ETIQUETA_REGISTRO: Record<string, string> = {
@@ -277,6 +281,17 @@ export function FichaGestion() {
   const fichaLiberada = useRef(false);
   // Agendamiento que origino la apertura (?idagenda=): se completa con la primera gestion.
   const idagendaOrigen = useRef<string | null>(new URLSearchParams(window.location.search).get('idagenda'));
+  // Ficha abierta desde el modulo Tareas (?idtarea=): al guardar pasa al siguiente cliente.
+  const idtarea = useRef<string | null>(new URLSearchParams(window.location.search).get('idtarea')).current;
+  const [progresoTarea, setProgresoTarea] = useState<TareaProgreso | null>(null);
+  const [pasandoSiguiente, setPasandoSiguiente] = useState(false);
+  // La tarea ya no entrega clientes (tiempo terminado, anulada o sin pendientes).
+  const [finTarea, setFinTarea] = useState<{ motivo: string; mensaje: string } | null>(null);
+
+  useEffect(() => {
+    if (!idtarea) return;
+    getProgresoTarea(idtarea).then(setProgresoTarea).catch(() => setProgresoTarea(null));
+  }, [idtarea]);
 
   // Resetear formularios al cambiar de pestaña
   useEffect(() => {
@@ -443,7 +458,7 @@ export function FichaGestion() {
     vinculos: t.vinculos,
   }));
 
-  const tipificacionesNoContacto = tipificacionesDe('NOC').map((t) => ({ id: t.idtipificacion, nombre: nombreTip(t) }));
+  const tipificacionesNoContacto = tipificacionesDe('NC').map((t) => ({ id: t.idtipificacion, nombre: nombreTip(t) }));
 
   const tipCdSel = tipificacionesContactoDirecto.find((t) => t.id === cdTipificacion);
   const razonesNoPago = tipCdSel?.razones ?? [];
@@ -802,11 +817,36 @@ export function FichaGestion() {
 
   const soloDigitos = (v: string) => v.replace(/\D/g, '').slice(0, 9);
 
+  /**
+   * Tarea: libera esta ficha y abre la del siguiente cliente pendiente. Si la
+   * tarea termino (sin pendientes o fuera de su ventana) avisa y cierra la ficha.
+   */
+  const pasarAlSiguienteCliente = async () => {
+    if (!idtarea || !idcuenta) return;
+    setPasandoSiguiente(true);
+    try {
+      const r = await siguienteClienteTarea(idtarea, idcuenta);
+      // El servidor ya libero el bloqueo de esta cuenta.
+      fichaLiberada.current = true;
+      // Primero el usuario acepta el aviso de gestion (o acuerdo) registrado.
+      await esperarMensajes();
+      if (r.fin) {
+        setPasandoSiguiente(false);
+        setFinTarea({ motivo: r.motivo, mensaje: mensajeFinTarea(r) });
+        return;
+      }
+      window.location.replace(`/cobranza/ficha?idcuenta=${r.idcuenta}&idtarea=${idtarea}`);
+    } catch (e) {
+      setPasandoSiguiente(false);
+      toast.error(mensajeError(e, 'No se pudo pasar al siguiente cliente de la tarea'));
+    }
+  };
+
   const guardarGestion = async (tipo: TipoFormulario) => {
     const datos = {
       CD: { telefono: cdTelefono, idtipificacion: cdTipificacion, comentario: cdComentario },
       CI: { telefono: ciTelefono, idtipificacion: ciTipificacion, comentario: ciComentario },
-      NOC: { telefono: ncTelefono, idtipificacion: ncTipificacion, comentario: ncComentario },
+      NC: { telefono: ncTelefono, idtipificacion: ncTipificacion, comentario: ncComentario },
     }[tipo];
 
     if (!/^\d{9}$/.test(datos.telefono)) {
@@ -842,17 +882,21 @@ export function FichaGestion() {
         origen_contacto: (origen as 'Asignacion' | 'Search' | 'SBI' | null) ?? 'Asignacion',
         idrazonnopago: tipo === 'CD' ? cdRazonNoPago || null : null,
         idvinculo: tipo === 'CI' ? ciVinculoCliente || null : null,
-        agenda: tipo !== 'NOC' ? agendaPendiente : null,
+        agenda: tipo !== 'NC' ? agendaPendiente : null,
         // La ficha abierta desde Agendamiento cierra ese agendamiento.
         idagenda: idagendaOrigen.current ?? undefined,
       });
       idagendaOrigen.current = null;
       toast.success(
-        agendaPendiente && tipo !== 'NOC'
+        agendaPendiente && tipo !== 'NC'
           ? 'Gestión y agendamiento registrados correctamente'
           : 'Gestión registrada correctamente'
       );
       limpiarFormularios();
+      if (idtarea) {
+        await pasarAlSiguienteCliente();
+        return;
+      }
       await recargar();
       setDialogoContinuar(true);
     } catch (e) {
@@ -910,8 +954,9 @@ export function FichaGestion() {
     }
     limpiarSesionFicha();
     // Intentar cerrar la pestaña; si el navegador no lo permite, volver a Clientes
+    // (o a Tareas si la ficha se abrio desde una tarea).
     window.close();
-    setTimeout(() => navigate('/clientes'), 150);
+    setTimeout(() => navigate(idtarea ? '/tareas' : '/clientes'), 150);
   };
 
   if (cargando) {
@@ -949,6 +994,23 @@ export function FichaGestion() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex flex-col">
+      {/* Ficha abierta desde una tarea: avance y aviso de que al guardar pasa al siguiente */}
+      {idtarea && (
+        <div className="bg-indigo-700 text-white text-xs">
+          <div className="max-w-[1920px] mx-auto px-3 py-1 flex flex-wrap items-center gap-x-4 gap-y-0.5">
+            <span className="font-semibold">Tarea: {progresoTarea?.nombre ?? '…'}</span>
+            {progresoTarea && (<>
+              <span>Gestionados {progresoTarea.gestionadas} de {progresoTarea.total}</span>
+              <span>Pendientes {progresoTarea.pendientes}</span>
+              {progresoTarea.en_gestion > 0 && <span>En gestión por otros usuarios {progresoTarea.en_gestion}</span>}
+              <span>Termina {formatearFechaHora(progresoTarea.fechafin)}</span>
+            </>)}
+            <span className="ml-auto text-indigo-100">
+              {pasandoSiguiente ? 'Abriendo el siguiente cliente…' : 'Al guardar la gestión se abre el siguiente cliente de la tarea'}
+            </span>
+          </div>
+        </div>
+      )}
       {/* Cabecera Superior */}
       <div className="bg-white shadow-md border-b border-slate-200">
         <div className="max-w-[1920px] mx-auto px-2 py-1.5">
@@ -2328,7 +2390,7 @@ export function FichaGestion() {
                             <Button
                               type="button"
                               size="sm"
-                              onClick={() => guardarGestion('NOC')}
+                              onClick={() => guardarGestion('NC')}
                               disabled={guardandoGestion}
                               className="h-8 px-4 text-xs bg-red-600 hover:bg-red-700"
                             >
@@ -2529,7 +2591,7 @@ export function FichaGestion() {
                               CI
                             </TableHead>
                             <TableHead className="text-[10px] font-semibold text-slate-600 text-center py-1.5 px-1 border border-slate-300 w-10">
-                              NOC
+                              NC
                             </TableHead>
                             <TableHead className="text-xs font-semibold text-slate-600 text-center py-1.5 px-1 border border-slate-300">
                               Mejor Gestion
@@ -2547,7 +2609,7 @@ export function FichaGestion() {
                               <TableCell className="text-xs text-center py-1.5 px-1 border border-slate-300">
                                 <div className="flex items-center justify-center gap-1">
                                   <button
-                                    className="p-1 rounded hover:bg-indigo-100 text-indigo-600 transition-colors"
+                                    className="p-1 rounded bg-white shadow-sm ring-1 ring-inset ring-indigo-200 hover:bg-indigo-100 hover:ring-indigo-400 active:translate-y-px text-indigo-600 transition-colors cursor-pointer"
                                     title="Llamar"
                                     onClick={() => window.open(`tel:${tel.telefono}`, '_self')}
                                   >
@@ -2576,7 +2638,7 @@ export function FichaGestion() {
                                   <Badge className={`text-[10px] ${
                                     tel.mejorGestion.tipo === 'CD' ? 'bg-green-100 text-green-800 border-green-300' :
                                     tel.mejorGestion.tipo === 'CI' ? 'bg-amber-100 text-amber-800 border-amber-300' :
-                                    tel.mejorGestion.tipo === 'NOC' ? 'bg-red-100 text-red-800 border-red-300' :
+                                    tel.mejorGestion.tipo === 'NC' ? 'bg-red-100 text-red-800 border-red-300' :
                                     'bg-gray-100 text-gray-800 border-gray-300'
                                   }`}>
                                     {tel.mejorGestion.tipo}
@@ -2589,7 +2651,7 @@ export function FichaGestion() {
                                   <Badge className={`text-[10px] ${
                                     tel.ultimaGestion.tipo === 'CD' ? 'bg-green-100 text-green-800 border-green-300' :
                                     tel.ultimaGestion.tipo === 'CI' ? 'bg-amber-100 text-amber-800 border-amber-300' :
-                                    tel.ultimaGestion.tipo === 'NOC' ? 'bg-red-100 text-red-800 border-red-300' :
+                                    tel.ultimaGestion.tipo === 'NC' ? 'bg-red-100 text-red-800 border-red-300' :
                                     'bg-gray-100 text-gray-800 border-gray-300'
                                   }`}>
                                     {tel.ultimaGestion.tipo}
@@ -2625,7 +2687,7 @@ export function FichaGestion() {
                                 <td className="text-xs text-center py-1.5 px-2 border border-slate-300 whitespace-nowrap">
                                   <div className="flex items-center justify-center gap-1">
                                     <button
-                                      className="p-1 rounded hover:bg-indigo-100 text-indigo-600 transition-colors"
+                                      className="p-1 rounded bg-white shadow-sm ring-1 ring-inset ring-indigo-200 hover:bg-indigo-100 hover:ring-indigo-400 active:translate-y-px text-indigo-600 transition-colors cursor-pointer"
                                       title="Llamar"
                                       onClick={() => window.open(`tel:${tel.telefono}`, '_self')}
                                     >
@@ -2812,9 +2874,41 @@ export function FichaGestion() {
         telefonoSugerido={cdTelefono}
         onSave={() => {
           setModalNuevoAcuerdoOpen(false);
-          recargar();
+          // En una tarea, registrar el acuerdo tambien completa al cliente.
+          if (idtarea) pasarAlSiguienteCliente();
+          else recargar();
         }}
       />
+
+      {/* La tarea termino mientras se gestionaba: solo queda volver al modulo Tareas */}
+      <Dialog open={!!finTarea}>
+        <DialogContent
+          className="sm:max-w-md [&>button:last-child]:hidden"
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle className={`flex items-center gap-2 ${finTarea?.motivo === 'sin_pendientes' ? 'text-green-700' : 'text-red-700'}`}>
+              <AlertCircle className="w-5 h-5" />
+              {finTarea?.motivo === 'tiempo_terminado' ? 'Tarea deshabilitada'
+                : finTarea?.motivo === 'sin_pendientes' ? 'Tarea terminada'
+                : 'No hay más clientes'}
+            </DialogTitle>
+            <DialogDescription className="pt-2 space-y-1">
+              <span className="block text-slate-800 font-medium">{finTarea?.mensaje}</span>
+              <span className="block">La última gestión se guardó correctamente.</span>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => { limpiarSesionFicha(); navigate('/tareas'); }}
+              className="bg-indigo-600 hover:bg-indigo-700"
+            >
+              <ArrowLeft className="w-4 h-4" /> Regresar al módulo Tareas
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Continuar gestionando */}
       <Dialog open={dialogoContinuar} onOpenChange={setDialogoContinuar}>

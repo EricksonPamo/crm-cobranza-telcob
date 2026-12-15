@@ -30,7 +30,7 @@ const PERMISOS: { id: PermisoProducto; nombre: string; descripcion: string }[] =
 ];
 
 // El Administrador siempre tiene todos los permisos: no se configura.
-const PERFILES = ['Supervisor', 'Cobrador', 'Analista', 'Contador'];
+const PERFILES = ['Supervisor', 'Asesor', 'Analista'];
 
 const CAMPOS_FICHA: { campo: keyof ProductoConfigValores; etiqueta: string; min: number; max: number; ayuda: string }[] = [
   { campo: 'tiempo_gestion_seg', etiqueta: 'Tiempo de gestión (seg)', min: 10, max: 7200, ayuda: 'Cronómetro de la Ficha' },

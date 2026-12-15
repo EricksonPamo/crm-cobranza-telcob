@@ -83,7 +83,7 @@ de agregarlos en tiempo de lectura. Los mantiene el trigger `trg_gestion_rollups
 | Tabla | Qué precalcula | Qué pantalla evita escanear |
 |---|---|---|
 | `cuenta_gestion` | `total_gestiones`, última y mejor gestión, acuerdo vigente, último pago | Clientes, cabecera de la Ficha |
-| `gestion_telefono_resumen` | contadores CD/CI/NOC/INV y mejor/última gestión **por teléfono** | panel Teléfonos de la Ficha |
+| `gestion_telefono_resumen` | contadores CD/CI/NC/INV y mejor/última gestión **por teléfono** | panel Teléfonos de la Ficha |
 | `metrica_agente_dia` | gestiones, contactos y acuerdos por `(fecha, agente, producto)` | Dashboard |
 
 Sin ellos, abrir una ficha exigiría agregar sobre decenas de millones de filas de
@@ -158,14 +158,15 @@ El modelo soporta los dos regímenes a la vez.
   siguiente registro y lo reserva durante 20 minutos. La reserva caducada vuelve
   sola a la cola.
 
-Los agentes (`tipo_usuario = 'Cobrador'`) solo ven su propia cartera: el filtro se
+Los agentes (`tipo_usuario = 'Asesor'`) solo ven su propia cartera: el filtro se
 aplica en el servidor, no en el cliente.
 
 ## Segmentos y tareas
 
 Migración `023_segmentos_tareas`.
 
-- **`segmento`** — catálogo compartido por cartera y usuarios.
+- **`segmento`** — catálogo compartido por cartera y usuarios; cada segmento pertenece
+  a un producto y una base (migración `029`), con nombre único por base.
 - **`cartera_segmento`** — una etiqueta por identificación dentro de una base. Índice
   único parcial sobre las vigentes: cargar de nuevo reemplaza la etiqueta anterior.
   Cada carga tiene un `lote` para poder revertirla completa.
@@ -183,7 +184,14 @@ Migración `023_segmentos_tareas`.
   `cartera_segmento` (lo usa la migración para los datos previos).
 - **`usuario_segmento`** — historial: una fila por asignación con `fechainicio`,
   `fechafin`, `motivo` y quién asignó; índice único parcial `WHERE vigente`, así
-  un usuario está en un solo segmento a la vez.
+  un usuario está en un solo segmento a la vez. Solo se asignan Asesores (rol en el segmento
+  `Asesor` o `Apoyo`) y Supervisores (`Supervisor` o `Jefatura`), en `rolsegmento`
+  (migraciones `032`–`033`). Al cerrar una asignación queda `motivofin` (`cambio`,
+  `retirado`, `base_inactiva`) y quién la cerró. Al inactivar una base, el trigger
+  `trg_retirar_usuarios_base_inactiva` cierra las asignaciones vigentes a sus segmentos
+  (migración `034`); no se borran, y `fn_segmentacion_usuarios_base(idbase)` muestra
+  cómo fue la segmentación de usuarios de la base. No se asigna a segmentos de bases
+  inactivas.
 - **`tarea`**, **`tarea_usuario`**, **`tarea_detalle`** — la lista de
   identificaciones de una base, los usuarios asignados y la ventana de tiempo. El
   avance no se guarda: se calcula con las gestiones registradas sobre esas

@@ -27,8 +27,8 @@ Tambien por producto:
 ## Tipificaciones
 
 - Una tipificacion pertenece a un producto (`tipificacion.idproducto`) o es global (NULL).
-- Codigos de tipo: `CD` contacto directo, `CI` contacto indirecto, `NOC` no contacto,
-  `PP` promesa de pago, `CV` convenio, `PA` pre-acuerdo, `PAG` pago.
+- Codigos de tipo: `CD` contacto directo, `CI` contacto indirecto, `NC` no contacto,
+  `PP` promesa de pago, `CV` convenio, `PA` pre-acuerdo, `PG` pago.
 - Razon de no pago: obligatoria si la tipificacion tiene razones configuradas; solo
   se acepta una de las configuradas.
 - Relacionado (vinculo): obligatorio en `CI` cuando la tipificacion lo muestra; solo
@@ -49,7 +49,7 @@ Tambien por producto:
   agrupados por segmento (Contacto, Ubicacion, Representante, Laboral), columnas de
   Cuentas y Campana segun la homologacion, acuerdos vigentes, pagos (cargues activos),
   cancelaciones, retiros e historial de acuerdos.
-- Un Cobrador solo abre cuentas de su cartera.
+- Un Asesor solo abre cuentas de su cartera.
 - Gestion (`POST /api/gestiones`): telefono de 9 digitos, comentario obligatorio,
   tipificacion del producto de la cuenta. Puede crear un agendamiento en la misma
   transaccion. Guarda una foto (`gestion.snapshot`) de la cuenta, campanas y acuerdo

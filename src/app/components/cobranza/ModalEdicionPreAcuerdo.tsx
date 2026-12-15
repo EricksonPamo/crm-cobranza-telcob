@@ -5,7 +5,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Textarea } from '../ui/textarea';
-import { Calendar, Upload, User, CreditCard, TrendingUp, FileText, CheckCircle2, XCircle } from 'lucide-react';
+import { Upload, CreditCard, RotateCcw, Pencil, FileText, CheckCircle2, XCircle, Package, Coins, Hash, Tag, CalendarClock } from 'lucide-react';
 import { toast } from '@/app/lib/mensajes';
 import {
   editarCuotasPreAcuerdo,
@@ -31,14 +31,10 @@ interface Cuota {
   editada: boolean;
 }
 
-/** Cambio de monto/fecha pendiente de guardar. */
-interface Reprogramacion {
-  idcuota: string;
-  nroCuota: string;
-  montoCuota: number;
-  fechaCompromiso: string;
-  montoAnterior: number;
-  fechaAnterior: string;
+/** Valores editados de una cuota (texto tal como se escribe). */
+interface EdicionCuota {
+  monto: string;
+  fecha: string;
 }
 
 interface ModalEdicionPreAcuerdoProps {
@@ -64,15 +60,10 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
   const [archivoAdjunto, setArchivoAdjunto] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Ajuste de una cuota (fecha y monto)
-  const [cuotaReprogramando, setCuotaReprogramando] = useState<AcuerdoCuota | null>(null);
-  const [reprogramacionesTmp, setReprogramacionesTmp] = useState<{ fecha: string; monto: string }[]>([{ fecha: '', monto: '' }]);
-  const [montoCuotaOriginal, setMontoCuotaOriginal] = useState<number>(0);
-  const [fechaMinReprog, setFechaMinReprog] = useState<string>('');
-  const [fechaMaxReprog, setFechaMaxReprog] = useState<string>('');
-
-  // Cambios pendientes de guardar, por cuota
-  const [reprogramaciones, setReprogramaciones] = useState<Reprogramacion[]>([]);
+  // Ediciones de monto y fecha hechas en la tabla de cuotas, por idcuota.
+  const [ediciones, setEdiciones] = useState<Record<string, EdicionCuota>>({});
+  // Modo edicion de la tabla de cuotas (se activa con el lapiz).
+  const [editandoCuotas, setEditandoCuotas] = useState(false);
 
   // El padre puede pasar onOpenChange en linea: se guarda en una ref para no
   // recargar el pre-acuerdo en cada render del padre.
@@ -101,10 +92,8 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
       setEstadoAcuerdo('');
       setComentario('');
       setArchivoAdjunto(null);
-      setCuotaReprogramando(null);
-      setReprogramacionesTmp([{ fecha: '', monto: '' }]);
-      setMontoCuotaOriginal(0);
-      setReprogramaciones([]);
+      setEdiciones({});
+      setEditandoCuotas(false);
     }
   }, [open]);
 
@@ -113,17 +102,20 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
   const cuotasApi = (detalle?.cuotas ?? []).filter((c) => !['Reprogramada', 'Anulada'].includes(c.estadocuota));
 
   const cuotas: Cuota[] = cuotasApi.map((c) => {
-    const cambio = reprogramaciones.find((r) => r.idcuota === c.idcuota);
+    const edicion = ediciones[c.idcuota];
+    const montoCuota = edicion ? Number(edicion.monto) || 0 : Number(c.montocuota);
+    const fechaCompromiso = edicion ? edicion.fecha : c.fechacompromiso;
     return {
       idcuota: c.idcuota,
       nroCuota: c.nrocuota,
-      montoCuota: cambio ? cambio.montoCuota : Number(c.montocuota),
-      fechaCompromiso: cambio ? cambio.fechaCompromiso : c.fechacompromiso,
+      montoCuota,
+      fechaCompromiso,
       pago: Number(c.montopagado),
       estado: c.estadocuota,
-      editada: Boolean(cambio),
+      editada: Boolean(edicion) && (Math.abs(montoCuota - Number(c.montocuota)) >= 0.005 || fechaCompromiso !== c.fechacompromiso),
     };
   });
+  const cuotasEditadas = cuotas.filter((c) => c.editada);
 
   const formatearMoneda = (valor: number) =>
     new Intl.NumberFormat('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(valor);
@@ -146,68 +138,30 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
 
   const puedeEditar = Boolean(detalle?.permisos.editar_cuotas);
 
-  const handleReprogramarCuota = (cuota: Cuota) => {
-    const original = cuotasApi.find((c) => c.idcuota === cuota.idcuota);
-    if (!original) return;
-    setCuotaReprogramando(original);
-    setReprogramacionesTmp([{ fecha: cuota.fechaCompromiso, monto: String(cuota.montoCuota) }]);
-    setMontoCuotaOriginal(cuota.montoCuota);
+  /** Una cuota se puede ajustar si no tiene pagos. */
+  const puedeAjustar = (cuota: Cuota) => puedeEditar && cuota.pago === 0 && cuota.estado !== 'Pagado';
 
-    // La fecha queda entre la cuota anterior y la siguiente para mantener el orden.
-    const indice = cuotas.findIndex((c) => c.idcuota === cuota.idcuota);
+  /** La fecha queda entre la cuota anterior y la siguiente, y no puede ser pasada. */
+  const rangoFecha = (indice: number) => {
+    const hoy = fechaLocal();
     const anterior = cuotas[indice - 1]?.fechaCompromiso;
     const siguiente = cuotas[indice + 1]?.fechaCompromiso;
-    const hoy = fechaLocal();
-    setFechaMinReprog(anterior && anterior > hoy ? anterior : hoy);
-    setFechaMaxReprog(siguiente ?? '');
+    // Sin cuota siguiente el tope es 9999-12-31: sin max el navegador reserva espacio
+    // para un año de 6 digitos y el icono del calendario queda cortado.
+    return { min: anterior && anterior > hoy ? anterior : hoy, max: siguiente || '9999-12-31' };
   };
 
-  const actualizarReprogramacionTmp = (index: number, campo: 'fecha' | 'monto', valor: string) => {
-    const nuevasReprogramaciones = [...reprogramacionesTmp];
-    nuevasReprogramaciones[index][campo] = valor;
-    setReprogramacionesTmp(nuevasReprogramaciones);
-  };
-
-  const confirmarReprogramacion = () => {
-    if (!cuotaReprogramando) return;
-    const { fecha, monto } = reprogramacionesTmp[0];
-    const montoNum = Number(monto);
-    if (!fecha || !(montoNum > 0)) {
-      toast.error('Ingrese una fecha y un monto mayor que cero');
-      return;
-    }
-    if (fecha < fechaMinReprog || (fechaMaxReprog && fecha > fechaMaxReprog)) {
-      toast.error('La fecha debe quedar entre la cuota anterior y la siguiente, y no ser pasada');
-      return;
-    }
-
-    setReprogramaciones((prev) => {
-      const resto = prev.filter((r) => r.idcuota !== cuotaReprogramando.idcuota);
-      const sinCambio =
-        Math.abs(montoNum - Number(cuotaReprogramando.montocuota)) < 0.005 &&
-        fecha === cuotaReprogramando.fechacompromiso;
-      if (sinCambio) return resto;
-      return [
-        ...resto,
-        {
-          idcuota: cuotaReprogramando.idcuota,
-          nroCuota: cuotaReprogramando.nrocuota,
-          montoCuota: Math.round(montoNum * 100) / 100,
-          fechaCompromiso: fecha,
-          montoAnterior: Number(cuotaReprogramando.montocuota),
-          fechaAnterior: cuotaReprogramando.fechacompromiso,
-        },
-      ];
+  const editarCuota = (cuota: Cuota, campo: keyof EdicionCuota, valor: string) => {
+    setEdiciones((prev) => {
+      const actual = prev[cuota.idcuota] ?? { monto: String(cuota.montoCuota), fecha: cuota.fechaCompromiso };
+      return { ...prev, [cuota.idcuota]: { ...actual, [campo]: valor } };
     });
-
-    toast.success(`Cuota ${cuotaReprogramando.nrocuota} ajustada. Guarde para aplicar los cambios.`);
-    cancelarReprogramacion();
   };
 
-  const cancelarReprogramacion = () => {
-    setCuotaReprogramando(null);
-    setReprogramacionesTmp([{ fecha: '', monto: '' }]);
-    setMontoCuotaOriginal(0);
+  /** Sale del modo edicion y descarta todos los cambios de las cuotas. */
+  const deshacerEdicion = () => {
+    setEdiciones({});
+    setEditandoCuotas(false);
   };
 
   const estadoElegido = detalle?.estadosSiguientes.find((e) => e.estado === estadoAcuerdo);
@@ -218,11 +172,25 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
       toast.error('El campo comentario es obligatorio');
       return;
     }
-    if (reprogramaciones.length === 0 && !estadoAcuerdo) {
+    if (cuotasEditadas.length === 0 && !estadoAcuerdo) {
       toast.error('No hay cambios: ajuste alguna cuota o seleccione un estado');
       return;
     }
-    if (reprogramaciones.length > 0 && Math.abs(calcularTotal() - Number(a.montonegociado)) > 0.009) {
+    for (const [indice, cuota] of cuotas.entries()) {
+      if (!cuota.editada) continue;
+      const { min, max } = rangoFecha(indice);
+      if (!(cuota.montoCuota > 0)) {
+        toast.error(`La cuota ${cuota.nroCuota} debe tener un monto mayor que cero`);
+        return;
+      }
+      // La fecha solo se valida si se cambio (una cuota vencida puede ajustar solo su monto).
+      const fechaCambiada = cuota.fechaCompromiso !== cuotasApi[indice].fechacompromiso;
+      if (fechaCambiada && (!cuota.fechaCompromiso || cuota.fechaCompromiso < min || (max && cuota.fechaCompromiso > max))) {
+        toast.error(`La fecha de la cuota ${cuota.nroCuota} debe quedar entre la cuota anterior y la siguiente, y no ser pasada`);
+        return;
+      }
+    }
+    if (cuotasEditadas.length > 0 && Math.abs(calcularTotal() - Number(a.montonegociado)) > 0.009) {
       toast.error(
         `La suma de las cuotas (${formatearMoneda(calcularTotal())}) debe ser igual al monto negociado (${formatearMoneda(Number(a.montonegociado))})`
       );
@@ -235,10 +203,10 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
 
     setGuardando(true);
     try {
-      if (reprogramaciones.length > 0) {
+      if (cuotasEditadas.length > 0) {
         await editarCuotasPreAcuerdo(
           a.idacuerdo,
-          reprogramaciones.map((r) => ({ idcuota: r.idcuota, montocuota: r.montoCuota, fechacompromiso: r.fechaCompromiso })),
+          cuotasEditadas.map((c) => ({ idcuota: c.idcuota, montocuota: Math.round(c.montoCuota * 100) / 100, fechacompromiso: c.fechaCompromiso })),
           comentario.trim()
         );
       }
@@ -266,7 +234,7 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
   if (!detalle || !a) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="text-xs w-[910px] sm:max-w-[85vw]">
+        <DialogContent className="text-xs w-[819px] sm:max-w-[85vw]">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-slate-700">Editar Pre-Acuerdo</DialogTitle>
           </DialogHeader>
@@ -286,12 +254,14 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
     estado: a.estadoacuerdo,
     tipificacion: a.tipificacion ?? '',
     fechaCreacion: fechaLocal(new Date(a.fechacreacion)),
+    horaCreacion: new Date(a.fechacreacion).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }),
   };
+  const iniciales = preAcuerdo.nombre.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="text-xs max-w-[85vw] w-[910px] max-h-[90vh] overflow-y-auto sm:max-w-[85vw] bg-gradient-to-br from-slate-50 to-white"
+        className="text-xs max-w-[85vw] w-[819px] max-h-[90vh] overflow-y-auto sm:max-w-[85vw] bg-gradient-to-br from-slate-50 to-white"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         <DialogHeader className="bg-gradient-to-r from-sky-100 to-indigo-100 -mx-6 -mt-6 px-4 py-2 rounded-t-lg mb-2 border-b border-sky-200">
@@ -299,59 +269,59 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
         </DialogHeader>
 
         <div className="space-y-2 px-1">
-          {/* Información básica del cliente */}
-          <div className="bg-sky-50 rounded-lg p-2 border-2 border-sky-300">
-            <div className="flex items-center gap-2 mb-1">
-              <User className="w-4 h-4 text-sky-500" />
-              <h3 className="text-sm font-bold text-slate-600">Información del Cliente</h3>
+          {/* Cliente */}
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="h-11 w-11 shrink-0 rounded-full bg-gradient-to-br from-sky-200 to-indigo-200 text-indigo-800 font-bold text-sm flex items-center justify-center">
+              {iniciales}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5">
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Identificación</Label>
-                <Input value={preAcuerdo.identificacion} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-slate-800 truncate" title={preAcuerdo.nombre}>{preAcuerdo.nombre || 'Sin nombre'}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-slate-500">ID {preAcuerdo.identificacion}</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600">
+                  <Package className="w-3 h-3" />
+                  <span className="text-slate-400">Producto:</span>
+                  <span className="font-medium">{preAcuerdo.producto}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600">
+                  <Coins className="w-3 h-3" />
+                  <span className="text-slate-400">Moneda:</span>
+                  <span className="font-medium">{preAcuerdo.moneda}</span>
+                </span>
               </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Nombre</Label>
-                <Input value={preAcuerdo.nombre} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Producto</Label>
-                <Input value={preAcuerdo.producto} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Moneda</Label>
-                <Input value={preAcuerdo.moneda} readOnly className="bg-white border-slate-200 text-xs h-7 w-24 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Deuda Total</Label>
-                <Input value={formatearMoneda(preAcuerdo.deudaTotal)} readOnly className="bg-emerald-50 border-emerald-200 text-xs h-7 w-32 font-semibold text-emerald-600" />
-              </div>
+            </div>
+            <div className="shrink-0 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-right">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-600/80">Deuda total</p>
+              <p className="text-base font-bold text-emerald-700">{formatearMoneda(preAcuerdo.deudaTotal)}</p>
             </div>
           </div>
 
-          {/* Acuerdo(s) Vigente(s) */}
-          <div className="bg-violet-50 rounded-lg p-2 border-2 border-violet-300">
-            <div className="flex items-center gap-2 mb-1">
-              <CreditCard className="w-4 h-4 text-violet-400" />
-              <h3 className="text-sm font-bold text-slate-600">Acuerdo Vigente</h3>
+          {/* Acuerdo vigente */}
+          <div className="bg-violet-50/60 rounded-xl p-3 border border-violet-200">
+            <div className="flex items-center gap-2 mb-2">
+              <CreditCard className="w-4 h-4 text-violet-500" />
+              <h3 className="text-sm font-bold text-slate-700">Acuerdo Vigente</h3>
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-100 px-2.5 py-0.5 text-xs text-violet-700">
+                <span className="text-violet-500">Estado:</span>
+                <span className="font-semibold">{preAcuerdo.estado}</span>
+              </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5">
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Cuenta</Label>
-                <Input value={preAcuerdo.cuenta} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-20 text-xs font-medium text-slate-500 shrink-0">Estado</Label>
-                <Input value={preAcuerdo.estado} readOnly className="bg-white border-slate-200 text-xs h-7 w-32 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Tipificación</Label>
-                <Input value={preAcuerdo.tipificacion} readOnly className="bg-white border-slate-200 text-xs h-7 flex-1 font-medium text-slate-600" />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="w-24 text-xs font-medium text-slate-500 shrink-0">Fecha Creación</Label>
-                <Input value={formatearFecha(preAcuerdo.fechaCreacion)} readOnly className="bg-white border-slate-200 text-xs h-7 w-32 font-medium text-slate-600" />
-              </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {[
+                { icono: Hash, titulo: 'Cuenta', valor: preAcuerdo.cuenta || '-', color: 'text-sky-600 bg-sky-50' },
+                { icono: Tag, titulo: 'Tipificación', valor: preAcuerdo.tipificacion || '-', color: 'text-indigo-600 bg-indigo-50' },
+                { icono: CalendarClock, titulo: 'Fecha de creación', valor: `${formatearFecha(preAcuerdo.fechaCreacion)} ${preAcuerdo.horaCreacion}`, color: 'text-amber-600 bg-amber-50' },
+              ].map(({ icono: Icono, titulo, valor, color }) => (
+                <div key={titulo} className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5">
+                  <div className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center ${color}`}>
+                    <Icono className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{titulo}</p>
+                    <p className="text-xs font-semibold text-slate-700 truncate" title={valor}>{valor}</p>
+                  </div>
+                </div>
+              ))}
             </div>
 
             {/* Tabla de cuotas */}
@@ -363,167 +333,108 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
                       <th className="px-2 py-1 font-semibold text-center">Nro Cuota</th>
                       <th className="px-2 py-1 font-semibold text-right">Monto Cuota</th>
                       <th className="px-2 py-1 font-semibold text-center">Fecha Compromiso</th>
-                      <th className="px-2 py-1 font-semibold text-right">Pago</th>
-                      <th className="px-2 py-1 font-semibold text-center">Estado</th>
-                      <th className="px-2 py-1 font-semibold text-center">Acción</th>
+                      <th className="px-2 py-1 font-semibold text-center w-14">
+                        {puedeEditar && cuotas.some(puedeAjustar) && (
+                          editandoCuotas ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={deshacerEdicion}
+                              title="Deshacer los cambios y terminar la edición"
+                              className="h-6 w-6 p-0 text-slate-500"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setEditandoCuotas(true)}
+                              title="Modificar montos y fechas de compromiso de las cuotas"
+                              className="h-6 w-6 p-0 bg-violet-100 text-violet-700 ring-violet-200 hover:bg-violet-200 hover:text-violet-800 hover:ring-violet-300"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </Button>
+                          )
+                        )}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {cuotas.map((cuota, index) => {
-                      const puedeReprogramar = puedeEditar && cuota.pago === 0 && cuota.estado !== 'Pagado';
+                      const editable = editandoCuotas && puedeAjustar(cuota);
+                      const { min, max } = rangoFecha(index);
+                      const original = cuotasApi[index];
+                      const montoCambiado = Math.abs(cuota.montoCuota - Number(original.montocuota)) >= 0.005;
+                      const fechaCambiada = cuota.fechaCompromiso !== original.fechacompromiso;
+                      const edicion = ediciones[cuota.idcuota];
 
                       return (
-                        <tr key={cuota.idcuota} className={cuota.editada ? 'bg-amber-50 hover:bg-amber-100' : index % 2 === 0 ? 'bg-white hover:bg-violet-50' : 'bg-violet-50/50 hover:bg-violet-50'}>
+                        <tr key={cuota.idcuota} className={cuota.editada ? 'bg-amber-50' : index % 2 === 0 ? 'bg-white hover:bg-violet-50' : 'bg-violet-50/50 hover:bg-violet-50'}>
                           <td className="border-t border-violet-100 px-2 py-1 text-center">
                             <span className="inline-flex items-center justify-center w-8 h-5 rounded-md bg-sky-100 text-sky-600 text-xs font-semibold">
                               {cuota.nroCuota}
                             </span>
                           </td>
-                          <td className="border-t border-violet-100 px-2 py-1 text-right font-medium text-slate-600">{formatearMoneda(cuota.montoCuota)}</td>
-                          <td className="border-t border-violet-100 px-2 py-1 text-center text-slate-500">{formatearFecha(cuota.fechaCompromiso)}</td>
-                          <td className="border-t border-violet-100 px-2 py-1 text-right font-medium text-emerald-500">{formatearMoneda(cuota.pago)}</td>
-                          <td className="border-t border-violet-100 px-2 py-1 text-center">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-                              cuota.estado === 'Pagado'
-                                ? 'bg-emerald-100 text-emerald-600 border border-emerald-200'
-                                : cuota.estado === 'Parcial'
-                                  ? 'bg-amber-100 text-amber-600 border border-amber-200'
-                                  : 'bg-rose-100 text-rose-500 border border-rose-200'
-                            }`}>
-                              {cuota.estado}
-                            </span>
+                          <td className="border-t border-violet-100 px-2 py-1 text-right font-medium text-slate-600">
+                            {editable ? (
+                              <div className="flex flex-col items-end">
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={edicion ? edicion.monto : String(cuota.montoCuota)}
+                                  onChange={(e) => editarCuota(cuota, 'monto', e.target.value)}
+                                  className={`h-6 w-28 text-xs text-right ${montoCambiado ? 'border-amber-400 bg-amber-50 font-semibold' : 'border-slate-200'}`}
+                                  aria-label={`Monto de la cuota ${cuota.nroCuota}`}
+                                />
+                                {montoCambiado && (
+                                  <span className="text-[10px] text-slate-400 line-through">{formatearMoneda(Number(original.montocuota))}</span>
+                                )}
+                              </div>
+                            ) : (
+                              formatearMoneda(cuota.montoCuota)
+                            )}
                           </td>
-                          <td className="border-t border-violet-100 px-2 py-1 text-center">
-                            {puedeReprogramar ? (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleReprogramarCuota(cuota)}
-                                title="Ajustar fecha y monto"
-                                className="h-6 px-1.5 text-violet-400 hover:text-violet-500 hover:bg-violet-50"
-                              >
-                                <Calendar className="w-3.5 h-3.5" />
-                              </Button>
-                            ) : null}
+                          <td className="border-t border-violet-100 px-2 py-1 text-center text-slate-500">
+                            {editable ? (
+                              <div className="flex flex-col items-center">
+                                <Input
+                                  type="date"
+                                  min={min}
+                                  max={max}
+                                  value={cuota.fechaCompromiso}
+                                  onChange={(e) => editarCuota(cuota, 'fecha', e.target.value)}
+                                  className={`h-6 w-32 text-xs ${fechaCambiada ? 'border-amber-400 bg-amber-50 font-semibold' : 'border-slate-200'}`}
+                                  aria-label={`Fecha de compromiso de la cuota ${cuota.nroCuota}`}
+                                />
+                                {fechaCambiada && (
+                                  <span className="text-[10px] text-slate-400 line-through">{formatearFecha(original.fechacompromiso)}</span>
+                                )}
+                              </div>
+                            ) : (
+                              formatearFecha(cuota.fechaCompromiso)
+                            )}
                           </td>
+                          <td className="border-t border-violet-100" />
                         </tr>
                       );
                     })}
                     <tr className="bg-slate-50 font-bold">
                       <td className="border-t-2 border-violet-200 px-2 py-1 text-right text-xs font-bold text-slate-600">Total</td>
                       <td className="border-t-2 border-violet-200 px-2 py-1 text-right font-bold text-slate-700">{formatearMoneda(calcularTotal())}</td>
-                      <td className="border-t-2 border-violet-200 px-2 py-1 text-slate-500 font-medium" colSpan={4}>
+                      <td className="border-t-2 border-violet-200 px-2 py-1 text-slate-500 font-medium" colSpan={2}>
                         Monto negociado: {formatearMoneda(Number(a.montonegociado))}
+                        {cuotasEditadas.length > 0 && Math.abs(calcularTotal() - Number(a.montonegociado)) > 0.009 && (
+                          <span className="ml-2 text-rose-600">
+                            (diferencia {formatearMoneda(calcularTotal() - Number(a.montonegociado))}: la suma debe ser igual al monto negociado)
+                          </span>
+                        )}
                       </td>
                     </tr>
                   </tbody>
                 </table>
               </div>
-            </div>
-          </div>
-
-          {/* Modal inline para reprogramación */}
-          {cuotaReprogramando && (
-            <div className="p-2 bg-violet-50 border-2 border-violet-300 rounded-lg space-y-2">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-slate-600 flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-violet-400" />
-                  Ajustar Cuota {cuotaReprogramando.nrocuota} - Monto Actual:
-                  <span className="text-violet-500">{formatearMoneda(montoCuotaOriginal)}</span>
-                </h4>
-              </div>
-
-              {reprogramacionesTmp.map((reprog, index) => (
-                <div key={index} className="flex items-center gap-2 p-2 bg-white rounded-lg border-2 border-violet-200">
-                  <span className="text-xs font-medium text-violet-500 w-16 px-2 py-0.5 bg-violet-50 rounded">Nueva</span>
-                  <Label className="text-xs font-medium shrink-0 text-slate-500">Fecha</Label>
-                  <Input
-                    type="date"
-                    value={reprog.fecha}
-                    onChange={(e) => actualizarReprogramacionTmp(index, 'fecha', e.target.value)}
-                    className="w-32 h-7 text-xs border-slate-200 focus:border-violet-300"
-                    min={fechaMinReprog}
-                    max={fechaMaxReprog || undefined}
-                  />
-                  <Label className="text-xs font-medium shrink-0 text-slate-500">Monto</Label>
-                  <Input
-                    type="number"
-                    value={reprog.monto}
-                    onChange={(e) => actualizarReprogramacionTmp(index, 'monto', e.target.value)}
-                    className="w-24 h-7 text-xs border-slate-200 focus:border-violet-300"
-                    placeholder="0"
-                  />
-                </div>
-              ))}
-
-              <div className="flex items-center gap-2 pt-2 border-t border-violet-200">
-                <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
-                  Total: {formatearMoneda(reprogramacionesTmp.reduce((sum, r) => sum + parseFloat(r.monto || '0'), 0))}
-                </span>
-                <div className="flex-1"></div>
-                <Button size="sm" onClick={confirmarReprogramacion} className="h-7 px-4 bg-violet-100 hover:bg-violet-200 text-violet-600">
-                  Confirmar
-                </Button>
-                <Button size="sm" variant="outline" onClick={cancelarReprogramacion} className="h-7 px-4 border-slate-200 text-slate-500">
-                  Cancelar
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Reprogramación Cuota(s) */}
-          <div className="bg-slate-200 rounded-lg p-2 border-2 border-slate-400">
-            <div className="flex items-center gap-1 mb-1">
-              <TrendingUp className="w-3.5 h-3.5 text-slate-600" />
-              <h3 className="text-xs font-bold text-slate-700">Ajuste de Cuota(s) pendiente(s) de guardar</h3>
-            </div>
-            <div className="bg-white rounded-lg border-2 border-slate-300 overflow-hidden">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="bg-slate-300 text-slate-800">
-                    <th className="px-2 py-1 font-medium text-center">Nro Cuota</th>
-                    <th className="px-2 py-1 font-medium text-right">Monto Anterior</th>
-                    <th className="px-2 py-1 font-medium text-right">Monto Nuevo</th>
-                    <th className="px-2 py-1 font-medium text-center">Fecha Anterior</th>
-                    <th className="px-2 py-1 font-medium text-center">Fecha Nueva</th>
-                    <th className="px-2 py-1 font-medium text-center">Acción</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reprogramaciones.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="h-8 text-xs border border-slate-200 px-2 py-2 text-center text-slate-500 bg-slate-100/30">
-                        No hay ajustes pendientes
-                      </td>
-                    </tr>
-                  ) : (
-                    reprogramaciones.map((reprog, index) => (
-                      <tr key={reprog.idcuota} className={index % 2 === 0 ? 'bg-white hover:bg-slate-100' : 'bg-slate-100/50 hover:bg-slate-100'}>
-                        <td className="border-t border-slate-200 px-2 py-1 text-center">
-                          <span className="inline-flex items-center justify-center w-8 h-5 rounded-md bg-sky-100 text-sky-600 text-xs font-medium">
-                            {reprog.nroCuota}
-                          </span>
-                        </td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-right text-slate-400 line-through">{formatearMoneda(reprog.montoAnterior)}</td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-right font-medium text-slate-600">{formatearMoneda(reprog.montoCuota)}</td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-center text-slate-400 line-through">{formatearFecha(reprog.fechaAnterior)}</td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-center text-slate-600">{formatearFecha(reprog.fechaCompromiso)}</td>
-                        <td className="border-t border-slate-200 px-2 py-1 text-center">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setReprogramaciones((prev) => prev.filter((r) => r.idcuota !== reprog.idcuota))}
-                            className="h-6 px-1.5 text-rose-400 hover:text-rose-500 hover:bg-rose-50"
-                            title="Descartar ajuste"
-                          >
-                            ✕
-                          </Button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
             </div>
           </div>
 
@@ -619,11 +530,11 @@ export function ModalEdicionPreAcuerdo({ open, onOpenChange, idacuerdo, onActual
 
           {/* Botones de acción */}
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-            <Button variant="outline" onClick={() => onOpenChange(false)} className="px-6 h-7 border-slate-200 text-slate-500 hover:bg-slate-50">
-              CANCELAR
+            <Button onClick={() => onOpenChange(false)} className="!h-7 bg-black hover:bg-gray-800 text-white px-8 text-xs">
+              Cancelar
             </Button>
-            <Button onClick={handleGuardar} disabled={guardando} className="px-6 h-7 bg-sky-100 hover:bg-sky-200 text-sky-600">
-              {guardando ? 'GUARDANDO...' : 'GUARDAR'}
+            <Button onClick={handleGuardar} disabled={guardando} className="!h-7 bg-black hover:bg-gray-800 text-white px-8 text-xs">
+              {guardando ? 'Guardando...' : 'Guardar'}
             </Button>
           </div>
         </div>

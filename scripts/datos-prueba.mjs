@@ -268,22 +268,22 @@ const TIPIFICACIONES = [
   ['CD04', ...LLS, 'CD', 'CD04', 'Titular solicita volver a llamar', 52],
   ['CI01', ...LLS, 'CI', 'CI01', 'Deja mensaje con tercero', 40, { vinculo: true }],
   ['CI02', ...LLS, 'CI', 'CI02', 'Tercero indica que el titular no vive ahí', 35, { vinculo: true }],
-  ['NC01', ...LLS, 'NOC', 'NC01', 'No contesta', 10],
-  ['NC02', ...LLS, 'NOC', 'NC02', 'Teléfono apagado', 8],
-  ['NC03', ...LLS, 'NOC', 'NC03', 'Número equivocado', 5],
-  ['NC04', ...LLS, 'NOC', 'NC04', 'Buzón de voz', 12],
+  ['NC01', ...LLS, 'NC', 'NC01', 'No contesta', 10],
+  ['NC02', ...LLS, 'NC', 'NC02', 'Teléfono apagado', 8],
+  ['NC03', ...LLS, 'NC', 'NC03', 'Número equivocado', 5],
+  ['NC04', ...LLS, 'NC', 'NC04', 'Buzón de voz', 12],
   ['PP01', ...LLS, 'PP', 'PP01', 'Promesa de pago', 90, { destacado: true, config: { maxcuotas: 2 } }],
   ['CV01', ...LLS, 'CV', 'CV01', 'Convenio de pago', 95, { destacado: true, config: { maxcuotas: 12, montomin: 30 }, ciclo: true }],
   ['PA01', ...LLS, 'PA', 'PA01', 'Preacuerdo de pago', 85, { config: { maxcuotas: 6 } }],
-  ['PG01', ...LLS, 'PAG', 'PG01', 'Cliente confirma pago realizado', 100],
-  ['NC05', ...LLS, 'NOC', 'NC05', 'Llamada cortada', 6, { inactiva: true }],
+  ['PG01', ...LLS, 'PG', 'PG01', 'Cliente confirma pago realizado', 100],
+  ['NC05', ...LLS, 'NC', 'NC05', 'Llamada cortada', 6, { inactiva: true }],
   ['CD11', 'LLAMADA ENTRADA', 'LLE', 'Llamada de entrada', 'CD', 'CD11', 'Cliente llama para consultar su deuda', 50],
   ['PP11', 'LLAMADA ENTRADA', 'LLE', 'Llamada de entrada', 'PP', 'PP11', 'Promesa de pago (llamada entrante)', 90,
     { destacado: true, config: { maxcuotas: 2 } }],
   ['CD21', 'VISITA', 'VIS', 'Visita de campo', 'CD', 'CD21', 'Visita: contacto con el titular', 60, { razon: true }],
-  ['NC21', 'VISITA', 'VIS', 'Visita de campo', 'NOC', 'NC21', 'Visita: domicilio cerrado', 10],
-  ['NC31', 'SMS', 'SMS', 'Mensaje de texto', 'NOC', 'NC31', 'SMS de recordatorio enviado', 3],
-  ['NC41', 'EMAIL', 'EML', 'Correo electrónico', 'NOC', 'NC41', 'Correo de recordatorio enviado', 3],
+  ['NC21', 'VISITA', 'VIS', 'Visita de campo', 'NC', 'NC21', 'Visita: domicilio cerrado', 10],
+  ['NC31', 'SMS', 'SMS', 'Mensaje de texto', 'NC', 'NC31', 'SMS de recordatorio enviado', 3],
+  ['NC41', 'EMAIL', 'EML', 'Correo electrónico', 'NC', 'NC41', 'Correo de recordatorio enviado', 3],
   ['CV02', ...LLS, 'CV', 'CV02', 'Refinanciamiento Sol del Sur', 95,
     { destacado: true, producto: 'sol', config: { maxcuotas: 12, montomin: 40 } }],
 ];
@@ -457,18 +457,18 @@ async function crearCatalogos(client) {
 
   const nuevos = [
     ['supervisor2', 'Jorge Salazar Vega', 'Supervisor', 'activo'],
-    ['cobrador2', 'Ana Lucía Paredes Soto', 'Cobrador', 'activo'],
-    ['cobrador3', 'Diego Ramírez Cárdenas', 'Cobrador', 'activo'],
-    ['cobrador4', 'María Fernanda Chávez León', 'Cobrador', 'activo'],
-    ['cobrador5', 'José Huamán Flores', 'Cobrador', 'activo'],
-    ['cobrador6', 'Karen Vásquez Rojas', 'Cobrador', 'activo'],
-    ['cobrador7', 'Renzo Gutiérrez Lazo', 'Cobrador', 'activo'],
-    ['cobrador8', 'Patricia Rojas Benites', 'Cobrador', 'activo'],
-    ['cobrador9', 'Miguel Ángel Torres Pino', 'Cobrador', 'activo'],
-    ['cobrador10', 'Sofía Castillo Núñez', 'Cobrador', 'activo'],
-    ['cobrador11', 'Héctor Salinas Poma', 'Cobrador', 'inactivo'],
+    ['cobrador2', 'Ana Lucía Paredes Soto', 'Asesor', 'activo'],
+    ['cobrador3', 'Diego Ramírez Cárdenas', 'Asesor', 'activo'],
+    ['cobrador4', 'María Fernanda Chávez León', 'Asesor', 'activo'],
+    ['cobrador5', 'José Huamán Flores', 'Asesor', 'activo'],
+    ['cobrador6', 'Karen Vásquez Rojas', 'Asesor', 'activo'],
+    ['cobrador7', 'Renzo Gutiérrez Lazo', 'Asesor', 'activo'],
+    ['cobrador8', 'Patricia Rojas Benites', 'Asesor', 'activo'],
+    ['cobrador9', 'Miguel Ángel Torres Pino', 'Asesor', 'activo'],
+    ['cobrador10', 'Sofía Castillo Núñez', 'Asesor', 'activo'],
+    ['cobrador11', 'Héctor Salinas Poma', 'Asesor', 'inactivo'],
     ['analista', 'Carla Medina Ortiz', 'Analista', 'activo'],
-    ['contador', 'Raúl Paredes Castro', 'Contador', 'activo'],
+    ['contador', 'Raúl Paredes Castro', 'Analista', 'activo'],
   ];
   // Un usuario conservado por la auditoria de reportes se reutiliza.
   const existentes = new Map((await client.query('SELECT username, id FROM perfiles_usuario')).rows.map((r) => [r.username, r.id]));
@@ -907,13 +907,13 @@ async function simularOperacion(client, ctx) {
       else if (canal === 'LLE') clave = 'CD11';
       else {
         const grupo = ponderado({
-          ilocalizable: [['NOC', 92], ['CI', 8]],
-          esquivo: [['NOC', 55], ['CI', 30], ['CD', 15]],
-          contactable: [['NOC', 35], ['CI', 15], ['CD', 50]],
-          negociador: [['NOC', 30], ['CI', 15], ['CD', 55]],
+          ilocalizable: [['NC', 92], ['CI', 8]],
+          esquivo: [['NC', 55], ['CI', 30], ['CD', 15]],
+          contactable: [['NC', 35], ['CI', 15], ['CD', 50]],
+          negociador: [['NC', 30], ['CI', 15], ['CD', 55]],
         }[c.perfil]);
         clave = {
-          NOC: () => ponderado([['NC01', 55], ['NC02', 20], ['NC04', 20], ['NC03', 5]]),
+          NC: () => ponderado([['NC01', 55], ['NC02', 20], ['NC04', 20], ['NC03', 5]]),
           CI: () => ponderado([['CI01', 80], ['CI02', 20]]),
           CD: () => ponderado([['CD01', 35], ['CD02', c.perfil === 'negociador' ? 5 : 15], ['CD03', 10], ['CD04', 40]]),
         }[grupo]();
@@ -1525,18 +1525,24 @@ async function crearSegmentosYTareas(client, ctx) {
     const supervisor = prod.supervisor;
     if (usuario === 'cobrador1' || usuario === 'cobrador6') {
       const cambio = `${sumarDias(HOY, -30)} 09:00:00-05`;
-      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: seg(prod, 'Recuperación general'),
-        fechainicio: desde, fechafin: cambio, vigente: false, motivo: 'Asignación inicial', idusuarioasigna: U[supervisor] });
-      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: seg(prod, segmento), fechainicio: cambio,
+      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], rolsegmento: 'Asesor', idsegmento: seg(prod, 'Recuperación general'),
+        fechainicio: desde, fechafin: cambio, vigente: false, motivofin: 'cambio', motivo: 'Asignación inicial', idusuarioasigna: U[supervisor] });
+      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], rolsegmento: 'Asesor', idsegmento: seg(prod, segmento), fechainicio: cambio,
         fechafin: null, vigente: true, motivo: 'Mejor efectividad del mes anterior', idusuarioasigna: U[supervisor] });
     } else {
-      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], idsegmento: seg(prod, segmento), fechainicio: desde,
+      historial.push({ idusuariosegmento: randomUUID(), idusuario: U[usuario], rolsegmento: 'Asesor', idsegmento: seg(prod, segmento), fechainicio: desde,
         fechafin: null, vigente: true, motivo: 'Asignación inicial', idusuarioasigna: U[supervisor] });
     }
   }
-  historial.push({ idusuariosegmento: randomUUID(), idusuario: U.cobrador11, idsegmento: seg(pCastigo, 'Recuperación general'),
-    fechainicio: desde, fechafin: `${sumarDias(HOY, -35)} 08:00:00-05`, vigente: false, motivo: 'Cese del gestor',
+  historial.push({ idusuariosegmento: randomUUID(), idusuario: U.cobrador11, rolsegmento: 'Asesor', idsegmento: seg(pCastigo, 'Recuperación general'),
+    fechainicio: desde, fechafin: `${sumarDias(HOY, -35)} 08:00:00-05`, vigente: false, motivofin: 'retirado', motivo: 'Cese del gestor',
     idusuarioasigna: SUPERVISOR });
+  // Supervisores en un segmento, con el rol que cumplen en el.
+  const pSolDelSur = PRODUCTOS.find((p) => p.supervisor === 'supervisor2');
+  historial.push({ idusuariosegmento: randomUUID(), idusuario: U.supervisor, rolsegmento: 'Jefatura', idsegmento: seg(pCastigo, 'Alto monto'),
+    fechainicio: desde, fechafin: null, vigente: true, motivo: 'Jefatura de la cartera de alto monto', idusuarioasigna: SUPERVISOR });
+  historial.push({ idusuariosegmento: randomUUID(), idusuario: U.supervisor2, rolsegmento: 'Supervisor', idsegmento: seg(pSolDelSur, 'Alto monto'),
+    fechainicio: desde, fechafin: null, vigente: true, motivo: 'Supervision del equipo de alto monto', idusuarioasigna: SUPERVISOR });
   await insertar(client, 'usuario_segmento', historial);
 
   // Tareas: una vigente por producto, una vencida y una anulada.

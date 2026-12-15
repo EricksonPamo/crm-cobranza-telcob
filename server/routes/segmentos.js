@@ -340,6 +340,13 @@ router.delete(
 // =====================================================
 // SEGMENTO DE USUARIO (con historial)
 // =====================================================
+/** Tipos de usuario que se asignan a un segmento y roles que pueden cumplir en el. */
+const ROLES_POR_TIPO = {
+  Asesor: ['Asesor', 'Apoyo'],
+  Supervisor: ['Supervisor', 'Jefatura'],
+};
+const TIPOS_ASIGNABLES = Object.keys(ROLES_POR_TIPO);
+
 router.get(
   '/usuario-segmento',
   administracion,
@@ -348,14 +355,15 @@ router.get(
       await q(
         `SELECT pu.id AS idusuario, pu.username, pu.nombre_completo, pu.tipo_usuario, pu.estado,
                 us.idsegmento, s.nombre AS segmento, s.idbase AS segmento_idbase, sb.nombre AS segmento_base,
-                us.fechainicio, us.motivo,
+                us.rolsegmento, us.fechainicio, us.motivo,
                 (SELECT COUNT(*)::int FROM usuario_segmento h WHERE h.idusuario = pu.id) AS cambios
          FROM perfiles_usuario pu
          LEFT JOIN usuario_segmento us ON us.idusuario = pu.id AND us.vigente
          LEFT JOIN segmento s ON s.idsegmento = us.idsegmento
          LEFT JOIN bases sb ON sb.idbase = s.idbase
-         WHERE pu.estado = 'activo'
-         ORDER BY pu.nombre_completo`
+         WHERE pu.estado = 'activo' AND pu.tipo_usuario = ANY($1)
+         ORDER BY pu.nombre_completo`,
+        [TIPOS_ASIGNABLES]
       )
     );
   })
@@ -368,11 +376,12 @@ router.get(
     res.json(
       await q(
         `SELECT us.idusuariosegmento, us.idsegmento, s.nombre AS segmento, sb.nombre AS segmento_base,
-                us.fechainicio, us.fechafin, us.vigente, us.motivo,
-                pa.nombre_completo AS asignadopor
+                us.rolsegmento, us.fechainicio, us.fechafin, us.vigente, us.motivo, us.motivofin,
+                pa.nombre_completo AS asignadopor, b.estado AS estadobase
          FROM usuario_segmento us
          JOIN segmento s ON s.idsegmento = us.idsegmento
          LEFT JOIN bases sb ON sb.idbase = s.idbase
+         LEFT JOIN bases b ON b.idbase = s.idbase
          JOIN perfiles_usuario pa ON pa.id = us.idusuarioasigna
          WHERE us.idusuario = $1
          ORDER BY us.fechainicio DESC`,
@@ -383,7 +392,7 @@ router.get(
 );
 
 /**
- * PUT /api/usuario-segmento/:idusuario { idsegmento | null, motivo }
+ * PUT /api/usuario-segmento/:idusuario { idsegmento | null, rolsegmento, motivo }
  *
  * Cierra el segmento vigente y abre el nuevo en la misma transaccion; el
  * indice unico parcial garantiza un solo segmento vigente por usuario.
@@ -393,38 +402,52 @@ router.put(
   administracion,
   asyncHandler(async (req, res) => {
     const { idsegmento } = req.body ?? {};
+    const rolsegmento = idsegmento ? req.body?.rolsegmento : null;
     const motivo = limpiar(req.body?.motivo);
     if (!motivo) throw badRequest('Indique el motivo del cambio de segmento');
 
     const resultado = await enTransaccion(async (client) => {
       const usuario = await client.query(
-        "SELECT id FROM perfiles_usuario WHERE id = $1 AND estado = 'activo' FOR UPDATE",
+        "SELECT id, tipo_usuario FROM perfiles_usuario WHERE id = $1 AND estado = 'activo' FOR UPDATE",
         [req.params.idusuario]
       );
       if (!usuario.rowCount) throw noEncontrado('Usuario no encontrado o inactivo');
+      if (idsegmento && !TIPOS_ASIGNABLES.includes(usuario.rows[0].tipo_usuario)) {
+        throw badRequest('Solo se asignan a un segmento los Asesores y los Supervisores');
+      }
+      const rolesPermitidos = ROLES_POR_TIPO[usuario.rows[0].tipo_usuario] ?? [];
+      if (idsegmento && !rolesPermitidos.includes(rolsegmento)) {
+        throw badRequest(`Un ${usuario.rows[0].tipo_usuario} puede tener en el segmento el rol ${rolesPermitidos.join(' o ')}`);
+      }
 
       const actual = await client.query(
-        'SELECT idsegmento FROM usuario_segmento WHERE idusuario = $1 AND vigente',
+        'SELECT idsegmento, rolsegmento FROM usuario_segmento WHERE idusuario = $1 AND vigente',
         [req.params.idusuario]
       );
-      if ((actual.rows[0]?.idsegmento ?? null) === (idsegmento || null)) {
-        throw badRequest('El usuario ya esta en ese segmento');
+      if ((actual.rows[0]?.idsegmento ?? null) === (idsegmento || null)
+          && (actual.rows[0]?.rolsegmento ?? null) === rolsegmento) {
+        throw badRequest('El usuario ya esta en ese segmento con ese rol');
       }
       if (idsegmento) {
-        const seg = await client.query("SELECT 1 FROM segmento WHERE idsegmento = $1 AND estado = 'activo'", [idsegmento]);
+        const seg = await client.query(
+          `SELECT b.estado AS estadobase FROM segmento s LEFT JOIN bases b ON b.idbase = s.idbase
+           WHERE s.idsegmento = $1 AND s.estado = 'activo'`,
+          [idsegmento]
+        );
         if (!seg.rowCount) throw noEncontrado('Segmento no encontrado o inactivo');
+        if (seg.rows[0].estadobase !== 'activo') throw badRequest('La base del segmento esta inactiva: asigne un segmento de una base activa');
       }
 
       await client.query(
-        `UPDATE usuario_segmento SET vigente = false, fechafin = NOW()
+        `UPDATE usuario_segmento SET vigente = false, fechafin = NOW(), motivofin = $2, idusuariofin = $3
          WHERE idusuario = $1 AND vigente`,
-        [req.params.idusuario]
+        [req.params.idusuario, idsegmento ? 'cambio' : 'retirado', req.usuario.id]
       );
       if (!idsegmento) return null;
       const nuevo = await client.query(
-        `INSERT INTO usuario_segmento (idusuario, idsegmento, motivo, idusuarioasigna)
-         VALUES ($1, $2, $3, $4) RETURNING *`,
-        [req.params.idusuario, idsegmento, motivo, req.usuario.id]
+        `INSERT INTO usuario_segmento (idusuario, idsegmento, rolsegmento, motivo, idusuarioasigna)
+         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [req.params.idusuario, idsegmento, rolsegmento, motivo, req.usuario.id]
       );
       return nuevo.rows[0];
     });

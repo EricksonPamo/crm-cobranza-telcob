@@ -49,12 +49,12 @@ Contraseña de todos: `telcob2026` (solo desarrollo).
 | `admin` | Administrador | — |
 | `supervisor` | Supervisor | BCP Castigo y BCP Tarjetas |
 | `supervisor2` | Supervisor | Sol del Sur Consumo |
-| `cobrador1` … `cobrador4` | Cobrador | BCP Castigo (~85 cuentas cada uno) |
-| `cobrador5` … `cobrador7` | Cobrador | BCP Tarjetas (~95 cuentas) |
-| `cobrador8` … `cobrador10` | Cobrador | Sol del Sur Consumo (~80 cuentas) |
-| `cobrador11` | Cobrador **inactivo** | Dejó la empresa hace 35 días; su cartera se redistribuyó |
+| `cobrador1` … `cobrador4` | Asesor | BCP Castigo (~85 cuentas cada uno) |
+| `cobrador5` … `cobrador7` | Asesor | BCP Tarjetas (~95 cuentas) |
+| `cobrador8` … `cobrador10` | Asesor | Sol del Sur Consumo (~80 cuentas) |
+| `cobrador11` | Asesor **inactivo** | Dejó la empresa hace 35 días; su cartera se redistribuyó |
 | `analista` | Analista | — |
-| `contador` | Contador | — |
+| `contador` | Analista | — |
 
 ## Qué se genera
 

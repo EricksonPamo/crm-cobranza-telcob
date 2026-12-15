@@ -8,15 +8,15 @@ import { lectura } from '../middleware/auth.js';
 //
 // Definiciones (iguales en todo el modulo):
 //   CEF  contacto efectivo: el titular atendio (CD) o se tipifico un
-//        compromiso/pago (PP, CV, PA, PAG).
+//        compromiso/pago (PP, CV, PA, PG).
 //   TRE  contacto con tercero (CI).
-//   NOC  no contacto.
+//   NC  no contacto.
 //   PDP  promesa de pago: acuerdos y pre-acuerdos creados por el agente.
 const router = Router();
 
-const CEF = ['CD', 'PP', 'CV', 'PA', 'PAG'];
+const CEF = ['CD', 'PP', 'CV', 'PA', 'PG'];
 const COMPROMISO = ['PP', 'CV', 'PA'];
-const ROLES_GLOBALES = ['Administrador', 'Supervisor', 'Analista', 'Contador'];
+const ROLES_GLOBALES = ['Administrador', 'Supervisor', 'Analista'];
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const hoy = () => new Date().toLocaleDateString('en-CA');
@@ -32,7 +32,7 @@ function leerRango(req, maxDias = 93) {
 }
 
 /**
- * Alcance del agente: un Cobrador solo ve lo suyo; los demas ven el usuario
+ * Alcance del agente: un Asesor solo ve lo suyo; los demas ven el usuario
  * que pidan, todos ('todos') o, por defecto, el suyo.
  */
 function leerAgente(req) {
@@ -99,7 +99,7 @@ router.get(
                 COUNT(*) FILTER (WHERE g.codtipotipificacion = ANY($6::text[]))::int AS cef,
                 COUNT(*) FILTER (WHERE g.codtipotipificacion = 'CD')::int AS contacto_directo,
                 COUNT(*) FILTER (WHERE g.codtipotipificacion = 'CI')::int AS tre,
-                COUNT(*) FILTER (WHERE g.codtipotipificacion = 'NOC')::int AS noc
+                COUNT(*) FILTER (WHERE g.codtipotipificacion = 'NC')::int AS noc
          FROM gestion g WHERE ${FILTRO_GESTION}`,
         [...params, CEF]
       ),
@@ -241,7 +241,7 @@ async function comparativoAgentes(params) {
               COUNT(*)::int AS q_gest,
               COUNT(*) FILTER (WHERE g.codtipotipificacion = ANY($6::text[]))::int AS q_cef,
               COUNT(*) FILTER (WHERE g.codtipotipificacion = 'CI')::int AS q_tre,
-              COUNT(*) FILTER (WHERE g.codtipotipificacion = 'NOC')::int AS q_noc
+              COUNT(*) FILTER (WHERE g.codtipotipificacion = 'NC')::int AS q_noc
        FROM gestion g WHERE ${FILTRO_GESTION}
        GROUP BY g.idusuario
      ), a AS (
@@ -345,7 +345,7 @@ async function resultadosPorSegmento(base) {
             COALESCE(SUM(c.total_gestiones), 0)::int AS gestiones,
             COUNT(*) FILTER (WHERE c.mejor = ANY($3::text[]))::int AS contactadas,
             COUNT(*) FILTER (WHERE c.mejor = 'CI')::int AS con_tercero,
-            COUNT(*) FILTER (WHERE c.mejor = 'NOC')::int AS no_contactadas,
+            COUNT(*) FILTER (WHERE c.mejor = 'NC')::int AS no_contactadas,
             COUNT(*) FILTER (WHERE c.idacuerdo_vigente IS NOT NULL)::int AS con_acuerdo_vigente,
             COALESCE(SUM(ac.q), 0)::int AS compromisos,
             COALESCE(SUM(ac.monto), 0)::float AS monto_compromisos,
@@ -370,7 +370,7 @@ async function resultadosPorAgente(base) {
               COUNT(DISTINCT g.identificacion)::int AS clientes,
               COUNT(DISTINCT g.idcuenta) FILTER (WHERE g.codtipotipificacion = ANY($3::text[]))::int AS contactadas,
               COUNT(DISTINCT g.idcuenta) FILTER (WHERE g.codtipotipificacion = 'CI')::int AS con_tercero,
-              COUNT(DISTINCT g.idcuenta) FILTER (WHERE g.codtipotipificacion = 'NOC')::int AS no_contactadas
+              COUNT(DISTINCT g.idcuenta) FILTER (WHERE g.codtipotipificacion = 'NC')::int AS no_contactadas
        FROM gestion g
        JOIN cuenta_gestion cg ON cg.idcuenta = g.idcuenta AND cg.idbase = $1
        WHERE g.fechagestion >= $2 AND g.tipo_registro IN ('gestion', 'acuerdo') AND g.estado = 'activo'

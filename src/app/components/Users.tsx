@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from './ui/select';
 import { Badge } from './ui/badge';
+import { IconoTipoUsuario } from './ui/IconoTipoUsuario';
 import { Plus, Pencil, Trash2, Search } from 'lucide-react';
 import { toast, confirmar } from '@/app/lib/mensajes';
 
@@ -44,7 +45,7 @@ function aUsuario(u: PerfilUsuario): UsuarioFila {
     nombre: u.nombre_completo,
     email: u.email,
     telefono: u.telefono ?? '',
-    rol: roleMapBDtoApp[u.tipo_usuario] || 'cobrador',
+    rol: roleMapBDtoApp[u.tipo_usuario] || 'asesor',
     estado: u.estado === 'activo' ? 'activo' : 'inactivo',
     fechaCreacion: u.fecha_creacion,
   };
@@ -63,7 +64,7 @@ export function Users() {
     nombre: '',
     email: '',
     telefono: '',
-    rol: 'cobrador',
+    rol: 'asesor',
     estado: 'activo',
   });
 
@@ -157,7 +158,7 @@ export function Users() {
       nombre: '',
       email: '',
       telefono: '',
-      rol: 'cobrador',
+      rol: 'asesor',
       estado: 'activo',
     });
     setUsername('');
@@ -296,9 +297,8 @@ export function Users() {
                       <SelectContent>
                         <SelectItem value="admin">Administrador</SelectItem>
                         <SelectItem value="supervisor">Supervisor</SelectItem>
-                        <SelectItem value="cobrador">Cobrador</SelectItem>
+                        <SelectItem value="asesor">Asesor</SelectItem>
                         <SelectItem value="analista">Analista</SelectItem>
-                        <SelectItem value="contador">Contador</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -367,7 +367,12 @@ export function Users() {
               ) : (
                 filteredUsers.map((user) => (
                   <TableRow key={user.id}>
-                    <TableCell className="font-medium">{user.nombre}</TableCell>
+                    <TableCell className="font-medium">
+                      <div className="flex items-center gap-2">
+                        <IconoTipoUsuario tipo={user.rol} />
+                        <span>{user.nombre}</span>
+                      </div>
+                    </TableCell>
                     <TableCell>{user.username}</TableCell>
                     <TableCell>{user.email}</TableCell>
                     <TableCell>{user.telefono || '-'}</TableCell>

@@ -39,7 +39,7 @@ WHERE NOT EXISTS (
 --
 -- codtipotipificacion es el codigo corto con el que el resto del sistema
 -- distingue el comportamiento (CD = contacto directo, CI = indirecto,
--- NOC = no contacto, y los tres tipos que generan acuerdo).
+-- NC = no contacto, y los tres tipos que generan acuerdo).
 -- -----------------------------------------------------
 INSERT INTO tipificacion_tipo (codtipotipificacion, nombre, idusuario, idusuariomod, estado)
 SELECT v.cod,
@@ -48,13 +48,13 @@ SELECT v.cod,
        '45d44f02-01e7-4fc6-8b75-03ffc75a67d5'::uuid,
        'activo'
 FROM (VALUES
-    ('NOC', 'No Contacto'),
+    ('NC',  'No Contacto'),
     ('CD',  'Contacto con Titular'),
     ('CI',  'Contacto con tercero'),
     ('PP',  'Promesa de Pago'),
     ('CV',  'Convenio de Pago'),
     ('PA',  'Preacuerdo de Pago'),
-    ('PAG', 'Pago')
+    ('PG',  'Pago')
 ) AS v(cod, nombre)
 WHERE NOT EXISTS (
     SELECT 1 FROM tipificacion_tipo t WHERE UPPER(t.nombre) = UPPER(v.nombre)

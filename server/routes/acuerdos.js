@@ -97,7 +97,7 @@ function listarAcuerdos(tipo) {
     w.agregarSi(req.query.desde, 'a.fechacreacion >= $#');
     w.agregarSi(req.query.hasta, 'a.fechacreacion < ($#::date + 1)');
 
-    if (req.usuario.rol === 'Cobrador') {
+    if (req.usuario.rol === 'Asesor') {
       w.agregar('a.idusuario = $#', req.usuario.id);
     } else {
       w.agregarSi(req.query.idusuario, 'a.idusuario = $#');
@@ -155,7 +155,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const acuerdo = (await q(`${SELECT_ACUERDO} WHERE a.idacuerdo = $1`, [req.params.idacuerdo]))[0];
     if (!acuerdo) throw noEncontrado('Acuerdo no encontrado');
-    if (req.usuario.rol === 'Cobrador' && acuerdo.idusuario !== req.usuario.id) {
+    if (req.usuario.rol === 'Asesor' && acuerdo.idusuario !== req.usuario.id) {
       // Un agente ve los acuerdos de su cartera aunque los haya creado otro.
       const suya = await q(
         'SELECT 1 FROM asignacion WHERE idcuenta = $1 AND idusuario = $2 AND vigente',
@@ -763,7 +763,7 @@ router.get(
     }
     w.agregarSi(req.query.tipo, 'a.tipo = $#');
 
-    if (req.usuario.rol === 'Cobrador') w.agregar('a.idusuario = $#', req.usuario.id);
+    if (req.usuario.rol === 'Asesor') w.agregar('a.idusuario = $#', req.usuario.id);
 
     if (cursor?.fechacompromiso && cursor?.idcuota) {
       w.agregar('(c.fechacompromiso, c.idcuota) > ($#, $#)', cursor.fechacompromiso, cursor.idcuota);

@@ -184,9 +184,8 @@ const COMPARADORES = [
 const TIPOS_USUARIO = [
   'Administrador',
   'Supervisor',
-  'Cobrador',
-  'Analista',
-  'Contador'
+  'Asesor',
+  'Analista'
 ];
 
 export function Tipificacion() {

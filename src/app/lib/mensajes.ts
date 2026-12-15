@@ -35,6 +35,22 @@ export function suscribirMensajes(oyente: () => void) {
   return () => { oyentes.delete(oyente); };
 }
 
+/**
+ * Resuelve cuando no queda ningun mensaje en pantalla ni en cola. Sirve para
+ * no abrir otra ventana modal encima de un aviso (la modal bloquearia su boton).
+ */
+export function esperarMensajes(): Promise<void> {
+  if (cola.length === 0) return Promise.resolve();
+  return new Promise((resolver) => {
+    const quitar = suscribirMensajes(() => {
+      if (cola.length === 0) {
+        quitar();
+        resolver();
+      }
+    });
+  });
+}
+
 export function mensajeActual(): Mensaje | undefined {
   return cola[0];
 }
